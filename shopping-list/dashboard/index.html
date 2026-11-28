@@ -989,9 +989,17 @@ $("lightsSetup").onsubmit = (e) => {
   $("lightsAddrError").hidden = ok;
   if (!ok) return;
   storageSet(LIGHTS_KEY, v);
+  keepStorage();
   lmsg("Checking your lights…");
   startLights();
 };
+// Chrome may delete a site's saved data when the phone is short of space, which
+// forgets the lights address. Ask for this site's data to be kept permanently.
+function keepStorage() {
+  try { navigator.storage?.persist?.().catch(() => {}); } catch {}
+}
+if (storageGet(LIGHTS_KEY)) keepStorage();
+
 function startLights() {
   clearInterval(lightsTimer);
   if (!apiBase()) {
