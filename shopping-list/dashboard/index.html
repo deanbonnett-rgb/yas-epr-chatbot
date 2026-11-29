@@ -232,7 +232,7 @@
   </div>
 
   <div class="panel" id="lightsPanel">
-    <div class="panel-head"><h3>Lights</h3><span class="pill" id="lightsPill">Not set up</span></div>
+    <div class="panel-head"><h3>Lights</h3><span class="pill" id="lightsPill">Checking…</span></div>
     <p id="lightsMsg"></p>
     <form class="setup-form" id="lightsSetup" hidden>
       <label class="field-label" for="lightsAddr" style="margin:0">Lights connector address</label>
@@ -1010,6 +1010,15 @@ function startLights() {
     return;
   }
   $("lightsSetup").hidden = true;
+  // Govee can take a while to answer, so say so, and show the lights from last time meanwhile.
+  if (lights.length) {
+    lpill("Checking…", false); lmsg("");
+    $("lightsBody").hidden = false;
+    renderLights(); renderAdjust();
+    $("lightsChecked").textContent = "Checking with Govee…";
+  } else {
+    lpill("Checking…", false); lmsg("Checking your lights… Govee can take a few seconds to answer.");
+  }
   loadLights();
   lightsTimer = setInterval(() => { if (document.visibilityState === "visible") loadLights(); }, 5 * 60 * 1000);
 }
