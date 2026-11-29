@@ -794,7 +794,7 @@ async function api(tool, args, ms = 25000) {
   try {
     res = await fetch(base + "/api", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tool, args: args || {} }), signal: AbortSignal.timeout(ms) });
   } catch (e) {
-    if (e?.name === "TimeoutError") throw new Error("Govee is slow to answer right now. Your lights may still respond; try again in a minute.");
+    if (e?.name === "TimeoutError") throw Object.assign(new Error("Govee is slow to answer right now. Your lights may still respond; try again in a minute."), { slow: true });
     throw new Error(navigator.onLine === false ? "This device is offline." : "Couldn't reach the lights connector. Check this device's internet connection and try again.");
   }
   if (res.status === 404) throw new Error("The lights connector address isn't right. Check it in Dashboard settings.");
@@ -927,8 +927,17 @@ async function change(targets, patch) {
   if (!targets.length) return;
   targets.forEach((l) => (pending[l.id] = "Sending…"));
   renderLights();
-  const results = await Promise.allSettled(targets.map((l) => api("set_light", { id: l.id, sku: l.sku, ...patch })));
-  let firstErr = null;
+  // Send a few at a time: Govee slows down when it gets lots of commands at once.
+  const results = new Array(targets.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(3, targets.length) }, async () => {
+    while (next < targets.length) {
+      const i = next++, l = targets[i];
+      try { results[i] = { status: "fulfilled", value: await api("set_light", { id: l.id, sku: l.sku, ...patch }) }; }
+      catch (reason) { results[i] = { status: "rejected", reason }; }
+    }
+  }));
+  let firstErr = null, slow = false;
   results.forEach((r, i) => {
     const l = targets[i];
     if (r.status === "fulfilled") {
@@ -936,15 +945,19 @@ async function change(targets, patch) {
       if (patch.power) l.on = patch.power === "on";
       if (patch.brightness) { l.brightness = patch.brightness; l.on = true; }
       if (patch.color) { l.color = patch.color; l.on = true; }
+    } else if (r.reason?.slow) {
+      // The command usually still reaches the light; Govee just hasn't confirmed it yet.
+      pending[l.id] = "Sent – waiting for Govee";
+      slow = true;
     } else {
       pending[l.id] = l.online === false ? "Offline: didn't respond" : "Didn't go through";
       firstErr = firstErr || r.reason;
     }
   });
   renderLights(); renderAdjust();
-  lmsg(firstErr ? firstErr.message : "");
+  lmsg(firstErr ? firstErr.message : slow ? "Sent. Govee is slow to confirm tonight, so the lights may take a moment to change. Checking again shortly." : "");
   clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(loadLights, 6000);
+  refreshTimer = setTimeout(loadLights, slow ? 20000 : 6000);
 }
 
 $("allOn").onclick = () => change(visible().filter((l) => l.online !== false), { power: "on" });
