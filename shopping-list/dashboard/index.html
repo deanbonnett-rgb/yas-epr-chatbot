@@ -68,6 +68,9 @@
   .shop-chip { flex: none; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 7px 14px; font-size: 15px; white-space: nowrap; }
   .shop-chip.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
   .shop-pick { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .meal-quick { flex-wrap: nowrap; overflow-x: auto; margin-bottom: 12px; padding-bottom: 2px; scrollbar-width: none; }
+  .meal-quick::-webkit-scrollbar { display: none; }
+  .meal-quick .shop-chip { flex: none; }
   .field-label { display: block; font-weight: 600; font-size: 14px; margin: 4px 0 8px; }
   .field-error { color: var(--danger); font-size: 14px; margin: -4px 0 8px; }
   .text-input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); margin-bottom: 8px; }
@@ -363,6 +366,10 @@
 <dialog id="mealDialog">
   <h2 id="mealHeading">Meal</h2>
   <form id="mealForm" autocomplete="off">
+    <div id="mealQuickWrap" hidden>
+      <div class="field-label">Quick pick</div>
+      <div class="shop-pick meal-quick" id="mealQuick"></div>
+    </div>
     <label class="field-label" for="mealName">What are you eating?</label>
     <input id="mealName" placeholder="e.g. Spaghetti bolognese" enterkeyhint="next">
     <label class="field-label" for="mealIngredients">What's in it? One thing per line</label>
@@ -1339,10 +1346,34 @@ function openMeal(day) {
   $("mealName").value = meal?.name || "";
   $("mealIngredients").value = (meal?.ingredients || []).join("\n");
   $("mealAddToList").checked = true;
-  $("mealHint").textContent = meal?.listed?.length ? "Ingredients already added to the list from this meal won't be added again." : "Anything already on the shopping list won't be added twice.";
+  $("mealHint").textContent = meal?.listed?.length
+    ? "Only new ingredients get added. Anything this meal already added stays as it is."
+    : "If something's already on the list, it goes up by one (e.g. Mince ×2).";
+  renderMealQuick(!meal);
   $("mealError").hidden = true;
   $("mealDelete").hidden = !meal;
   $("mealDialog").showModal();
+}
+
+// Quick picks for a new meal: nights off, plus meals you've had recently (with what was in them).
+function renderMealQuick(show) {
+  const seen = new Set();
+  const recent = Object.entries(meals).sort(([a], [b]) => (a < b ? 1 : -1)).map(([, m]) => m)
+    .filter((m) => m?.name && m.ingredients?.length && !seen.has(ingKey(m.name)) && seen.add(ingKey(m.name))).slice(0, 8);
+  const picks = [...["Eating out", "Takeaway", "Leftovers"].map((name) => ({ name, ingredients: [] })), ...recent];
+  $("mealQuick").replaceChildren(...picks.map((m) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "shop-chip";
+    b.textContent = m.name;
+    b.onclick = () => {
+      $("mealName").value = m.name;
+      $("mealIngredients").value = (m.ingredients || []).join("\n");
+      $("mealQuickWrap").hidden = true;
+    };
+    return b;
+  }));
+  $("mealQuickWrap").hidden = !show;
 }
 
 async function saveMeal(e) {
@@ -1435,6 +1466,6 @@ setInterval(tick, 10000);
 connectFirebase();
 startLights();
 </script>
-<script type="module" src="../update.js?v=24"></script>
+<script type="module" src="../update.js?v=25"></script>
 </body>
 </html>

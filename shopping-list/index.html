@@ -28,6 +28,10 @@
     h1 { font-size: 22px; margin: 0; }
     button { font: inherit; cursor: pointer; border: 0; border-radius: 10px; }
     .icon-btn { background: transparent; color: var(--muted); padding: 8px; font-size: 22px; line-height: 1; }
+    .head-btns { display: flex; gap: 2px; }
+    .head-btn { background: transparent; color: var(--muted); padding: 4px 6px; font-size: 11px; line-height: 1.1;
+      display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 52px; }
+    .head-btn span { font-size: 20px; }
 
     /* Bottom tabs: Home and Calendar open the home dashboard; List is this app. */
     .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: flex; background: var(--card);
@@ -38,16 +42,21 @@
     .tabs a[aria-current="page"] { color: var(--accent); font-weight: 600; }
     .in-frame .tabs { display: none; }
 
-    /* Use-by date banner */
-    .date-card { background: var(--accent); color: #fff; border-radius: 16px; padding: 16px; margin-bottom: 16px; }
-    @media (prefers-color-scheme: dark) { .date-card { color: #0d1a12; } }
-    .date-label { font-size: 14px; opacity: .9; }
-    .date-value { font-size: 30px; font-weight: 700; margin: 2px 0; display: block; background: none;
-      color: inherit; padding: 0; text-align: left; }
-    .date-sub { font-size: 14px; opacity: .9; }
-    .date-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-    .chip { background: rgba(255,255,255,.2); color: inherit; padding: 8px 12px; font-size: 15px; }
-    .chip:active { background: rgba(255,255,255,.35); }
+    /* Use-by date: one slim bar; tap it for the quick picks */
+    .date-card { background: var(--accent-soft); border-radius: 14px; margin-bottom: 14px; }
+    .date-main { display: flex; align-items: center; gap: 12px; width: 100%; background: none; color: var(--text);
+      padding: 10px 14px; text-align: left; border-radius: 14px; }
+    .date-icon { font-size: 22px; }
+    .date-text { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+    .date-label { width: 100%; font-size: 12px; color: var(--muted); }
+    .date-value { font-size: 19px; font-weight: 700; color: var(--accent); }
+    .date-sub { font-size: 13px; color: var(--muted); }
+    .date-change { color: var(--accent); font-weight: 600; font-size: 14px; }
+    .date-card.stale { background: color-mix(in srgb, var(--warn) 14%, var(--card)); }
+    .date-card.stale .date-value, .date-card.stale .date-sub { color: var(--warn); }
+    .date-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 14px 12px; }
+    .chip { background: var(--card); color: var(--accent); border: 1px solid var(--line); padding: 8px 12px; font-size: 15px; font-weight: 600; }
+    .chip:active { background: var(--accent-soft); }
     #datePicker { position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px; }
 
     /* Add item */
@@ -110,8 +119,24 @@
     .banner { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn);
       border-radius: 10px; padding: 10px 12px; font-size: 14px; margin-bottom: 12px; }
     .status { font-size: 12px; color: var(--muted); }
-    .update-btn { display: block; margin: 4px 0 8px -4px; font-size: 13px; }
+    .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 18px; }
+    .foot .status { margin: 0; }
+    .update-btn { font-size: 13px; }
     .update-btn:disabled { color: var(--muted); }
+    .finish-btn { display: block; width: 100%; margin-top: 12px; padding: 14px; font-size: 17px; border-radius: 12px; }
+    #todoHeader { margin-top: 4px; }
+
+    /* Little message at the bottom, e.g. "Removed Bread · Undo" */
+    .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(76px + env(safe-area-inset-bottom, 0px));
+      z-index: 20; display: flex; align-items: center; gap: 14px; width: max-content; max-width: calc(100vw - 32px);
+      background: #1d2420; color: #fff; padding: 12px 16px; border-radius: 12px; font-size: 15px;
+      box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+    @media (prefers-color-scheme: dark) { .toast { background: #e8ece9; color: #121513; } }
+    .in-frame .toast { bottom: 16px; }
+    .toast-btn { background: none; color: #7fd3a3; font-weight: 700; padding: 2px 4px; }
+    @media (prefers-color-scheme: dark) { .toast-btn { color: #2f7d4f; } }
+    details.join summary { cursor: pointer; font-weight: 600; color: var(--muted); font-size: 15px; }
+    details.join[open] summary { margin-bottom: 4px; }
 
     /* Settings sheet */
     dialog { border: 0; border-radius: 16px; padding: 20px; background: var(--card); color: var(--text);
@@ -166,9 +191,9 @@
 <main>
   <header>
     <h1>🛒 Our Shopping List</h1>
-    <div>
-      <button class="icon-btn" id="historyBtn" aria-label="Past shops">🕘</button>
-      <button class="icon-btn" id="settingsBtn" aria-label="Share &amp; settings">⚙︎</button>
+    <div class="head-btns">
+      <button class="head-btn" id="historyBtn"><span aria-hidden="true">🕘</span>Past shops</button>
+      <button class="head-btn" id="settingsBtn"><span aria-hidden="true">⚙︎</span>Settings</button>
     </div>
   </header>
 
@@ -176,11 +201,17 @@
     Demo mode: this list is only saved on this phone. Add your Firebase settings (see README) to share it.
   </div>
 
-  <section class="date-card" aria-live="polite">
-    <div class="date-label">Look for use-by dates on or after</div>
-    <button class="date-value" id="dateValue" aria-label="Change date">Pick a date</button>
-    <div class="date-sub" id="dateSub">Tap the date to change it</div>
-    <div class="date-actions">
+  <section class="date-card" id="dateCard" aria-live="polite">
+    <button class="date-main" id="dateToggle" aria-expanded="false" aria-controls="dateActions">
+      <span class="date-icon" aria-hidden="true">📅</span>
+      <span class="date-text">
+        <span class="date-label">Use-by on or after</span>
+        <span class="date-value" id="dateValue">Pick a date</span>
+        <span class="date-sub" id="dateSub"></span>
+      </span>
+      <span class="date-change">Change</span>
+    </button>
+    <div class="date-actions" id="dateActions" hidden>
       <button class="chip" data-days="7">1 week from today</button>
       <button class="chip" data-days="5">+5 days</button>
       <button class="chip" data-days="10">+10 days</button>
@@ -195,24 +226,32 @@
     <button type="submit">Add</button>
   </form>
   <label class="add-shop" id="addShopRow" hidden>
-    <span>Shop</span>
+    <span>Goes under</span>
     <select id="addShop" aria-label="Shop for the new item"></select>
   </label>
 
   <div class="shopbar" id="shopBar" aria-label="Show items for shop"></div>
 
+  <div class="section-title" id="todoHeader" hidden><span id="todoCount">To get</span></div>
   <ul id="todoList"></ul>
   <div class="empty" id="emptyMsg" hidden>Nothing on the list yet.</div>
 
   <div class="section-title" id="gotHeader" hidden>
-    <span id="gotCount">Got</span>
-    <button class="link-btn" id="finishShop">Finish shop ✓</button>
+    <span id="gotCount">In the trolley</span>
   </div>
   <ul id="gotList"></ul>
+  <button class="btn finish-btn" id="finishShop" hidden>Finish shop ✓</button>
 
-  <p class="status" id="status"></p>
-  <button class="link-btn update-btn" type="button">Check for updates</button>
+  <div class="foot">
+    <p class="status" id="status"></p>
+    <button class="link-btn update-btn" type="button">Check for updates</button>
+  </div>
 </main>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden>
+  <span id="toastText"></span>
+  <button class="toast-btn" id="toastUndo" hidden>Undo</button>
+</div>
 
 <nav class="tabs" aria-label="Sections">
   <a href="dashboard/#home"><span>⌂</span>Home</a>
@@ -297,16 +336,18 @@
   <div id="shopSettings"></div>
   <button class="link-btn" id="addShopBtn">+ Add a shop</button>
   <hr>
-  <h2>Join a different list</h2>
-  <p>Got a code from your partner? Enter it here.</p>
-  <input id="joinInput" placeholder="List code" autocapitalize="characters">
-  <div class="row">
-    <button class="btn secondary" id="closeSettings">Close</button>
-    <button class="btn" id="joinBtn">Join</button>
+  <details class="join">
+    <summary>Join a different list</summary>
+    <p>Only if your partner gave you a different code. This phone will switch to that list.</p>
+    <input id="joinInput" placeholder="List code" autocapitalize="characters">
+    <button class="btn secondary" id="joinBtn">Join this list</button>
+  </details>
+  <div class="row" style="margin-top:16px">
+    <button class="btn" id="closeSettings">Done</button>
   </div>
 </dialog>
 
-<script type="module" src="app.js?v=24"></script>
-<script type="module" src="update.js?v=24"></script>
+<script type="module" src="app.js?v=25"></script>
+<script type="module" src="update.js?v=25"></script>
 </body>
 </html>

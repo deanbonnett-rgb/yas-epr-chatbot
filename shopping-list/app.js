@@ -1,8 +1,8 @@
-import { firebaseConfig } from "./firebase-config.js?v=24";
+import { firebaseConfig } from "./firebase-config.js?v=25";
 
 // Bump this (and the ?v= in index.html and sw.js) with each update so phones never
 // mix an old app.js with a new index.html.
-const VERSION = 24;
+const VERSION = 25;
 
 const $ = (id) => document.getElementById(id);
 const FIREBASE = "https://www.gstatic.com/firebasejs/10.12.2";
@@ -36,7 +36,7 @@ const toISO = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDat
 const fromISO = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
 function today() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
 function daysFromToday(n) { const d = today(); d.setDate(d.getDate() + n); return toISO(d); }
-const shortDate = (d) => d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+const shortDate = (d) => d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 
 const GBP = new Intl.NumberFormat("en-GB", { style: "currency", currency: "GBP" });
 const money = (n) => GBP.format(n);
@@ -192,22 +192,46 @@ const shopLabel = (s) => s || (shops.length ? "No shop" : "Shop");
 
 // ---------- Use-by date ----------
 
+// The quick picks open when you tap the bar, and by themselves when the date needs setting.
+function showDatePicks(open) {
+  $("dateActions").hidden = !open;
+  $("dateToggle").setAttribute("aria-expanded", String(open));
+  $("dateToggle").querySelector(".date-change").textContent = open ? "Close" : "Change";
+}
+
 function renderDate(iso) {
+  const card = $("dateCard");
   if (!iso) {
-    $("dateValue").textContent = "Pick a date";
-    $("dateSub").textContent = "Tap a button below to set it";
+    $("dateValue").textContent = "Not set";
+    $("dateSub").textContent = "pick one below";
+    card.classList.remove("stale");
+    showDatePicks(true);
     return;
   }
   const d = fromISO(iso);
   $("dateValue").textContent = shortDate(d);
   const diff = Math.round((d - today()) / 86400000);
   $("dateSub").textContent =
-    diff === 0 ? "That's today" :
-    diff === 1 ? "That's tomorrow" :
-    diff > 1 ? `That's ${diff} days from today` :
-    `That was ${-diff} day${diff === -1 ? "" : "s"} ago – set a new date for this shop`;
+    diff === 0 ? "today" :
+    diff === 1 ? "tomorrow" :
+    diff > 1 ? `in ${diff} days` :
+    `${-diff} day${diff === -1 ? "" : "s"} ago – set a new one`;
+  card.classList.toggle("stale", diff < 0);
+  if (diff < 0) showDatePicks(true);
   $("datePicker").value = iso;
 }
+
+// ---------- Little messages ("Removed Bread · Undo") ----------
+let toastTimer = null;
+function toast(text, undo) {
+  $("toastText").textContent = text;
+  $("toastUndo").hidden = !undo;
+  $("toastUndo").onclick = () => { hideToast(); undo?.(); };
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(hideToast, undo ? 6000 : 2500);
+}
+function hideToast() { $("toast").hidden = true; }
 
 // ---------- Shops bar ----------
 
@@ -254,7 +278,7 @@ function itemRow(item) {
   tick.className = "tick";
   tick.textContent = item.got ? "✓" : "";
   tick.setAttribute("aria-label", (item.got ? "Untick " : "Tick ") + item.name);
-  tick.onclick = () => store.setGot(item.id, !item.got);
+  tick.onclick = () => { navigator.vibrate?.(12); store.setGot(item.id, !item.got); };
   const name = document.createElement("span");
   name.className = "name";
   name.textContent = item.name;
@@ -277,7 +301,11 @@ function itemRow(item) {
   del.className = "del";
   del.textContent = "✕";
   del.setAttribute("aria-label", "Delete " + item.name);
-  del.onclick = () => store.remove(item.id);
+  del.onclick = () => {
+    const { id, ...copy } = item;
+    store.remove(id);
+    toast(`Removed ${item.name}`, () => store.addMany([copy]));
+  };
   const edit = document.createElement("button");
   edit.className = "del";
   edit.textContent = "✎";
@@ -297,12 +325,16 @@ function renderItems() {
   $("todoList").replaceChildren(...todo.map(itemRow));
   $("gotList").replaceChildren(...got.map(itemRow));
   $("emptyMsg").hidden = visible.length > 0;
+  $("todoHeader").hidden = todo.length === 0;
+  $("todoCount").textContent = `To get${f ? ` at ${f}` : ""} (${todo.length})`;
   $("emptyMsg").textContent = f ? `Nothing on the list for ${f}.` : "Nothing on the list yet.";
   $("addInput").placeholder = f ? `Add an item for ${f}` : "Add an item, e.g. Milk";
   // Finish shop covers everything ticked, whichever shop is showing.
   const allGot = items.filter((i) => i.got).length;
   $("gotHeader").hidden = allGot === 0;
-  $("gotCount").textContent = got.length === allGot ? `Got (${allGot})` : `Got (${got.length} here, ${allGot} in total)`;
+  $("gotCount").textContent = got.length === allGot ? `In the trolley (${allGot})` : `In the trolley (${got.length} here, ${allGot} in total)`;
+  $("finishShop").hidden = allGot === 0;
+  $("finishShop").textContent = `Finish shop ✓  (${allGot} item${allGot === 1 ? "" : "s"})`;
 }
 
 // The shop a new item goes to unless you pick one: the shop you're viewing, else the
@@ -314,7 +346,8 @@ const defaultShop = (name) =>
 
 function renderAddShop() {
   const sel = $("addShop");
-  $("addShopRow").hidden = shops.length === 0;
+  // Only while typing an item: it says which shop it'll go under, and lets you change it.
+  $("addShopRow").hidden = shops.length === 0 || !$("addInput").value.trim();
   const keep = pickTouched ? sel.value : null;
   sel.replaceChildren(...[["", "No shop"], ...shops.map((s) => [s, s])].map(([value, label]) => {
     const o = document.createElement("option");
@@ -330,6 +363,7 @@ function addItem(name, extra = {}, metaPatch, shop = defaultShop(name)) {
   const same = items.find((i) => !i.got && key(i.name) === key(name));
   if (same) {
     store.update(same.id, { qty: qtyOf(same) + 1 }, metaPatch || {});
+    toast(`${same.name} was already on the list – now ×${qtyOf(same) + 1}`);
     return;
   }
   // New items go to the bottom, in the order they were added (no `order`, so createdAt sorts them).
@@ -770,7 +804,7 @@ function renderShopSettings() {
 
 function wireUp() {
   document.querySelectorAll(".chip[data-days]").forEach((b) => {
-    b.onclick = () => store.setMeta({ lookFor: daysFromToday(Number(b.dataset.days)) });
+    b.onclick = () => { store.setMeta({ lookFor: daysFromToday(Number(b.dataset.days)) }); showDatePicks(false); };
   });
   const openPicker = () => {
     const p = $("datePicker");
@@ -778,8 +812,8 @@ function wireUp() {
     try { p.showPicker(); } catch { p.click(); }
   };
   $("pickBtn").onclick = openPicker;
-  $("dateValue").onclick = openPicker;
-  $("datePicker").onchange = (e) => { if (e.target.value) store.setMeta({ lookFor: e.target.value }); };
+  $("dateToggle").onclick = () => showDatePicks($("dateActions").hidden);
+  $("datePicker").onchange = (e) => { if (e.target.value) { store.setMeta({ lookFor: e.target.value }); showDatePicks(false); } };
 
   $("scanBtn").onclick = openScanner;
   $("scanAdd").onclick = addScanned;
@@ -807,7 +841,10 @@ function wireUp() {
     $("addInput").focus();
   };
   // Follow the item being typed (e.g. "milk" -> Aldi) until you pick a shop yourself.
-  $("addInput").oninput = () => { if (!pickTouched) $("addShop").value = defaultShop($("addInput").value.trim()) || ""; };
+  $("addInput").oninput = () => {
+    $("addShopRow").hidden = shops.length === 0 || !$("addInput").value.trim();
+    if (!pickTouched) $("addShop").value = defaultShop($("addInput").value.trim()) || "";
+  };
   $("addShop").onchange = () => { pickTouched = true; };
 
   $("finishShop").onclick = finishShop;
