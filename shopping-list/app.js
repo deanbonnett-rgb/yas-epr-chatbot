@@ -1,8 +1,8 @@
-import { firebaseConfig } from "./firebase-config.js?v=21";
+import { firebaseConfig } from "./firebase-config.js?v=22";
 
 // Bump this (and the ?v= in index.html and sw.js) with each update so phones never
 // mix an old app.js with a new index.html.
-const VERSION = 21;
+const VERSION = 22;
 
 const $ = (id) => document.getElementById(id);
 const FIREBASE = "https://www.gstatic.com/firebasejs/10.12.2";
@@ -70,7 +70,9 @@ async function firebaseStore(code) {
         onMeta(snap.data() || {}, snap.metadata.fromCache);
         onStatus(snap.metadata.fromCache ? "Offline – changes will sync when you're back online" : "Synced");
       }, (err) => onStatus("Sync error: " + err.message));
-      fs.onSnapshot(fs.query(itemsRef, fs.orderBy("createdAt")), (snap) => {
+      // includeMetadataChanges: also hear when the saved copy has been confirmed by the server,
+      // even if nothing changed (the one-off tidy-ups below wait for that).
+      fs.onSnapshot(fs.query(itemsRef, fs.orderBy("createdAt")), { includeMetadataChanges: true }, (snap) => {
         onItems(snap.docs.map((d) => ({ id: d.id, ...d.data() })), snap.metadata.fromCache);
       }, (err) => onStatus("Sync error: " + err.message));
     },
