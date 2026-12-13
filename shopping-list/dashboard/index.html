@@ -1622,15 +1622,24 @@ function renderCookPick() {
 
 // Puts ingredients on the shopping list in one batch: new ones as new lines, and ones already
 // there (not ticked) go up by one for each meal that needs them, e.g. Mince ×3 for three meals.
+// "Mince x2" or "2x Mince" → { name: "Mince", qty: 2 } (same rule as the list app).
+function splitQty(raw) {
+  const s = String(raw || "").trim();
+  let m = s.match(/^(.*\S)\s+[x×*]\s*(\d{1,2})$/i) || s.match(/^(.*\S)\s*[×*]\s*(\d{1,2})$/);
+  if (m && Number(m[2]) >= 1) return { name: m[1].trim(), qty: Number(m[2]) };
+  m = s.match(/^(\d{1,2})\s*[x×]\s+(\S.*)$/i);
+  if (m && Number(m[1]) >= 1) return { name: m[2].trim(), qty: Number(m[1]) };
+  return { name: s, qty: 1 };
+}
 function queueIngredients(batch, names) {
   const fs = fsApi, col = fs.collection(listRef, "items");
   const onList = new Map(), fresh = new Map();
   listItems.filter((i) => !i.got).forEach((i) => { if (!onList.has(ingKey(i.name))) onList.set(ingKey(i.name), { item: i, more: 0 }); });
-  names.forEach((g) => {
+  names.map(splitQty).forEach(({ name: g, qty }) => {
     const k = ingKey(g);
-    if (onList.has(k)) onList.get(k).more++;
-    else if (fresh.has(k)) fresh.get(k).n++;
-    else fresh.set(k, { name: g, n: 1 });
+    if (onList.has(k)) onList.get(k).more += qty;
+    else if (fresh.has(k)) fresh.get(k).n += qty;
+    else fresh.set(k, { name: g, n: qty });
   });
   const now = Date.now();
   const me = ["a", "b"].includes(storageGet("me")) ? { by: storageGet("me") } : {};
@@ -1928,6 +1937,6 @@ setInterval(tick, 10000);
 connectFirebase();
 startLights();
 </script>
-<script type="module" src="../update.js?v=27"></script>
+<script type="module" src="../update.js?v=28"></script>
 </body>
 </html>

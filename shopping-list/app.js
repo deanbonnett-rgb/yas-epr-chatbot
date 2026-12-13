@@ -1,8 +1,8 @@
-import { firebaseConfig } from "./firebase-config.js?v=27";
+import { firebaseConfig } from "./firebase-config.js?v=28";
 
 // Bump this (and the ?v= in index.html and sw.js) with each update so phones never
 // mix an old app.js with a new index.html.
-const VERSION = 27;
+const VERSION = 28;
 
 const $ = (id) => document.getElementById(id);
 const FIREBASE = "https://www.gstatic.com/firebasejs/10.12.2";
@@ -193,6 +193,25 @@ let busy = false; // true while dragging, so a sync from the other phone doesn't
 const key = (name) => name.trim().toLowerCase();
 const orderOf = (i) => i.order ?? i.createdAt;
 const qtyOf = (i) => (Number.isInteger(i.qty) && i.qty > 1 ? i.qty : 1);
+// "Mince x2", "Mince ×2" or "2x Mince" → { name: "Mince", qty: 2 }. Needs a space before the x,
+// so names like "Weetabix 24" are left alone.
+function splitQty(raw) {
+  const s = String(raw || "").trim();
+  let m = s.match(/^(.*\S)\s+[x×*]\s*(\d{1,2})$/i) || s.match(/^(.*\S)\s*[×*]\s*(\d{1,2})$/);
+  if (m && Number(m[2]) >= 1) return { name: m[1].trim(), qty: Number(m[2]) };
+  m = s.match(/^(\d{1,2})\s*[x×]\s+(\S.*)$/i);
+  if (m && Number(m[1]) >= 1) return { name: m[2].trim(), qty: Number(m[1]) };
+  return { name: s, qty: 1 };
+}
+// The green "×2" used on the list.
+function qtyBadge(n) {
+  const q = document.createElement("span");
+  q.className = "qty";
+  q.textContent = "×" + n;
+  return q;
+}
+// A name for Past shops: keeps how many, e.g. "Mince ×2".
+const withQty = (i) => (qtyOf(i) > 1 ? `${i.name} ×${qtyOf(i)}` : i.name);
 const byOrder = (a, b) => orderOf(a) - orderOf(b);
 // An item's shop, ignoring shops that have since been removed.
 const shopOf = (i) => (i.shop && shops.includes(i.shop) ? i.shop : null);
@@ -378,10 +397,12 @@ function learnAisles(got) {
 function usualsList() {
   const recent = pastShops.slice(0, 12);
   const count = new Map(), names = new Map();
-  recent.forEach((p) => new Set((p.items || []).map(key)).forEach((k) => count.set(k, (count.get(k) || 0) + 1)));
-  recent.slice().reverse().forEach((p) => (p.items || []).forEach((n) => names.set(key(n), n)));
+  // Counted by name without the amount, so "Mince" and "Mince ×2" are the same thing.
+  // The amount shown is the one from the most recent shop.
+  recent.forEach((p) => new Set((p.items || []).map((n) => key(splitQty(n).name))).forEach((k) => count.set(k, (count.get(k) || 0) + 1)));
+  recent.slice().reverse().forEach((p) => (p.items || []).forEach((n) => names.set(key(splitQty(n).name), splitQty(n))));
   return [...count].filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, 40).map(([k, c]) => ({ name: names.get(k), times: c }));
+    .slice(0, 40).map(([k, c]) => ({ ...names.get(k), times: c }));
 }
 function openUsuals() {
   const onList = new Set(items.filter((i) => !i.got).map((i) => key(i.name)));
@@ -393,10 +414,11 @@ function openUsuals() {
     const already = onList.has(key(u.name));
     const cb = document.createElement("input");
     cb.type = "checkbox";
-    cb.value = u.name;
+    cb.value = u.qty > 1 ? `${u.name} ×${u.qty}` : u.name;
     cb.disabled = already;
     const text = document.createElement("span");
     text.textContent = u.name;
+    if (u.qty > 1) text.append(qtyBadge(u.qty));
     const small = document.createElement("small");
     small.textContent = already ? "on the list" : `${u.times} of the last ${Math.min(pastShops.length, 12)} shops`;
     label.className = already ? "already" : "";
@@ -412,7 +434,7 @@ function openUsuals() {
     const picked = checks.filter((c) => c.checked).map((c) => c.value);
     $("usualsDialog").close();
     if (!picked.length) return;
-    store.addMany(picked.map((name) => ({ name, shop: rememberedShop(name), ...byMe() })));
+    store.addMany(picked.map(splitQty).map(({ name, qty }) => ({ name, shop: rememberedShop(name), ...byMe(), ...(qty > 1 ? { qty } : {}) })));
     toast(`Added ${picked.length} usual${picked.length === 1 ? "" : "s"}`);
   };
   $("usualsDialog").showModal();
@@ -468,16 +490,17 @@ function renderAddShop() {
   sel.value = keep !== null && (keep === "" || shops.includes(keep)) ? keep : defaultShop($("addInput").value.trim()) || "";
 }
 
-function addItem(name, extra = {}, metaPatch, shop = defaultShop(name)) {
-  // Already on the list (not ticked yet)? Need one more of it instead of a second line.
+function addItem(raw, extra = {}, metaPatch, shop = defaultShop(splitQty(raw).name)) {
+  const { name, qty } = splitQty(raw); // typing "Mince x2" gives Mince ×2
+  // Already on the list (not ticked yet)? Need more of it instead of a second line.
   const same = items.find((i) => !i.got && key(i.name) === key(name));
   if (same) {
-    store.update(same.id, { qty: qtyOf(same) + 1 }, metaPatch || {});
-    toast(`${same.name} was already on the list – now ×${qtyOf(same) + 1}`);
+    store.update(same.id, { qty: qtyOf(same) + qty }, metaPatch || {});
+    toast(`${same.name} was already on the list – now ×${qtyOf(same) + qty}`);
     return;
   }
   // New items go to the bottom, in the order they were added (no `order`, so createdAt sorts them).
-  store.addMany([{ name, shop, ...byMe(), ...extra }], metaPatch);
+  store.addMany([{ name, shop, ...byMe(), ...(qty > 1 ? { qty } : {}), ...extra }], metaPatch);
 }
 
 // ---------- Barcode scanning ----------
@@ -754,7 +777,7 @@ function finishShop() {
   }, (spend) => {
     const entry = {
       id: crypto.randomUUID(), at: Date.now(), lookFor: currentLookFor || null,
-      items: got.map((i) => i.name),
+      items: got.map(withQty),
       shops: [...new Set(got.map(shopOf))],
       spend,
     };
@@ -846,7 +869,8 @@ function renderHistory() {
     const ul = document.createElement("div");
     ul.className = "shop-items";
     for (const name of shop.items) {
-      const already = onList.has(key(name));
+      const parts = splitQty(name);
+      const already = onList.has(key(parts.name));
       const label = document.createElement("label");
       label.className = already ? "already" : "";
       const cb = document.createElement("input");
@@ -855,7 +879,9 @@ function renderHistory() {
       cb.disabled = already;
       cb.value = name;
       const text = document.createElement("span");
-      text.textContent = already ? `${name} (already on list)` : name;
+      text.textContent = parts.name;
+      if (parts.qty > 1) text.append(qtyBadge(parts.qty));
+      if (already) text.append(" (already on list)");
       label.append(cb, text);
       ul.append(label);
       if (!already) checks.push(cb);
@@ -893,7 +919,7 @@ function renderHistory() {
     add.onclick = () => {
       const names = checks.filter((c) => c.checked).map((c) => c.value);
       if (!names.length) return;
-      store.addMany(names.map((name) => ({ name, shop: rememberedShop(name), ...byMe() })));
+      store.addMany(names.map(splitQty).map(({ name, qty }) => ({ name, shop: rememberedShop(name), ...byMe(), ...(qty > 1 ? { qty } : {}) })));
       $("history").close();
     };
     if (!checks.length) add.disabled = true;
@@ -1043,6 +1069,16 @@ function wireUp() {
 let combining = false;
 function combineRepeats() {
   if (combining || busy) return;
+  // Names typed like "Mince x2" before this version: make them Mince with ×2.
+  const typed = items.filter((i) => !i.got && splitQty(i.name).qty > 1);
+  if (typed.length) {
+    combining = true;
+    Promise.resolve(store.combine(typed.map((i) => {
+      const { name, qty } = splitQty(i.name);
+      return { keep: i.id, data: { name, qty: qtyOf(i) > 1 ? qtyOf(i) * qty : qty }, drop: [] };
+    }))).catch(() => {}).finally(() => { combining = false; });
+    return;
+  }
   const groups = new Map();
   items.filter((i) => !i.got).sort(byOrder).forEach((i) => {
     const k = key(i.name);
