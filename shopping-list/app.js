@@ -1,8 +1,8 @@
-import { firebaseConfig } from "./firebase-config.js?v=22";
+import { firebaseConfig } from "./firebase-config.js?v=23";
 
 // Bump this (and the ?v= in index.html and sw.js) with each update so phones never
 // mix an old app.js with a new index.html.
-const VERSION = 22;
+const VERSION = 23;
 
 const $ = (id) => document.getElementById(id);
 const FIREBASE = "https://www.gstatic.com/firebasejs/10.12.2";
@@ -607,7 +607,8 @@ function finishShop() {
     store.finishShop(got.map((i) => i.id), {
       history: [entry, ...pastShops].slice(0, MAX_HISTORY),
       shopOrder: Object.fromEntries(got.map((i) => [key(i.name), orderOf(i)])),
-      itemShop: Object.fromEntries(got.map((i) => [key(i.name), shopOf(i)])),
+      // Only items with a shop: one bought with no shop set keeps the shop it was remembered at.
+      itemShop: Object.fromEntries(got.filter(shopOf).map((i) => [key(i.name), shopOf(i)])),
     });
   });
 }
@@ -797,7 +798,8 @@ function wireUp() {
     if (name) {
       const shop = shops.length ? $("addShop").value || null : defaultShop(name);
       if (pickTouched) lastPicked = shop;
-      addItem(name, {}, undefined, shop);
+      // Remember the shop for this item, so it goes there next time (from the list or a meal).
+      addItem(name, {}, shop ? { itemShop: { [key(name)]: shop } } : undefined, shop);
     }
     $("addInput").value = "";
     pickTouched = false;
