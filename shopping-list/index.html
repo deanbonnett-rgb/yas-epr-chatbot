@@ -84,6 +84,12 @@
     li.dragging { background: var(--accent-soft); box-shadow: 0 4px 14px rgba(0,0,0,.18); position: relative; z-index: 1; }
     .tag { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; font-size: 12px;
       background: var(--accent-soft); color: var(--accent); vertical-align: 2px; text-decoration: none; }
+    .qty { margin-left: 6px; font-weight: 700; color: var(--accent); }
+    .qty-row { display: flex; align-items: center; gap: 14px; margin: 12px 0 4px; }
+    .qty-row .field-label { margin: 0; flex: 1; }
+    .qty-btn { width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line, #ccc); background: var(--card, #fff);
+      color: var(--text, inherit); font-size: 22px; line-height: 1; cursor: pointer; }
+    #editQty { min-width: 24px; text-align: center; font-size: 18px; font-weight: 700; }
 
     /* Shop filter chips */
     .shopbar { display: flex; gap: 8px; overflow-x: auto; margin: -4px 0 14px; padding-bottom: 2px; scrollbar-width: none; }
@@ -230,6 +236,12 @@
 <dialog id="editDialog">
   <h2>Edit item</h2>
   <input id="editName" aria-label="Item name" enterkeyhint="done">
+  <div class="qty-row">
+    <div class="field-label">How many</div>
+    <button type="button" class="qty-btn" id="editLess" aria-label="One fewer">−</button>
+    <span id="editQty" aria-live="polite">1</span>
+    <button type="button" class="qty-btn" id="editMore" aria-label="One more">+</button>
+  </div>
   <div id="editShopRow">
     <div class="field-label">Shop</div>
     <div class="shop-pick" id="editShops"></div>
@@ -291,6 +303,6 @@
   </div>
 </dialog>
 
-<script type="module" src="app.js?v=18"></script>
+<script type="module" src="app.js?v=19"></script>
 </body>
 </html>

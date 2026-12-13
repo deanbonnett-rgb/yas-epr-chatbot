@@ -823,7 +823,7 @@ async function connectFirebase() {
       renderCal();
     }, (err) => { $("calStatus").textContent = "Sync problem: " + err.message; });
     fs.onSnapshot(fs.collection(listRef, "items"), (snap) => {
-      listItems = snap.docs.map((d) => d.data()).filter((d) => typeof d.name === "string");
+      listItems = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((d) => typeof d.name === "string");
       itemsLoaded = true;
       $("glanceListN").textContent = listItems.filter((d) => !d.got).length;
     }, () => {});
@@ -1281,6 +1281,7 @@ const mondayOf = (day) => { const d = parse(day); d.setDate(d.getDate() - ((d.ge
 let mealWeek = mondayOf(todayISO());
 let mealEditing = null;
 const ingKey = (s) => s.trim().toLowerCase();
+const qtyOf = (i) => (Number.isInteger(i.qty) && i.qty > 1 ? i.qty : 1);
 const splitIngredients = (text) => {
   const seen = new Set();
   return text.split(/\n|,/).map((s) => s.trim().replace(/^[-•*]\s*/, "")).filter((s) => {
@@ -1349,9 +1350,13 @@ async function saveMeal(e) {
   const fs = fsApi;
   const before = meals[day] || {};
   const listed = new Set(before.listed || []);
-  // Add only ingredients not already sent from this meal and not already on the list (unticked).
-  const onList = new Set(listItems.filter((i) => !i.got).map((i) => ingKey(i.name)));
-  const toAdd = $("mealAddToList").checked ? ingredients.filter((g) => !listed.has(ingKey(g)) && !onList.has(ingKey(g))) : [];
+  // Ingredients not already sent from this meal go onto the list. If one is already on it
+  // (not ticked yet), it needs one more instead of a second line, e.g. mince for two meals.
+  const onList = new Map();
+  listItems.filter((i) => !i.got).forEach((i) => { if (!onList.has(ingKey(i.name))) onList.set(ingKey(i.name), i); });
+  const fresh = $("mealAddToList").checked ? ingredients.filter((g) => !listed.has(ingKey(g))) : [];
+  const toAdd = fresh.filter((g) => !onList.has(ingKey(g)));
+  const toBump = fresh.filter((g) => onList.has(ingKey(g))).map((g) => onList.get(ingKey(g)));
   if ($("mealAddToList").checked) ingredients.forEach((g) => listed.add(ingKey(g)));
   const keepListed = [...listed].filter((k) => ingredients.some((g) => ingKey(g) === k));
   $("mealSave").disabled = true;
@@ -1363,12 +1368,15 @@ async function saveMeal(e) {
       const remembered = itemShopMap[ingKey(g)];
       batch.set(fs.doc(fs.collection(listRef, "items")), { name: g, got: false, createdAt: now + i, shop: listShops.includes(remembered) ? remembered : null });
     });
+    toBump.forEach((item) => batch.update(fs.doc(fs.collection(listRef, "items"), item.id), { qty: qtyOf(item) + 1 }));
     await batch.commit();
     $("mealDialog").close();
-    const skipped = $("mealAddToList").checked ? ingredients.length - toAdd.length : 0;
-    $("mealStatus").textContent = toAdd.length
-      ? `Saved ${name}. Added ${toAdd.length} item${toAdd.length === 1 ? "" : "s"} to the shopping list${skipped ? ` (${skipped} already on it)` : ""}.`
-      : `Saved ${name}.${skipped ? " Its ingredients are already on the shopping list." : ""}`;
+    const bits = [];
+    if (toAdd.length) bits.push(`added ${toAdd.length} item${toAdd.length === 1 ? "" : "s"}`);
+    if (toBump.length) bits.push(`${toBump.map((i) => `${i.name} ×${qtyOf(i) + 1}`).join(", ")}`);
+    $("mealStatus").textContent = bits.length
+      ? `Saved ${name}. Shopping list: ${bits.join("; ")}.`
+      : `Saved ${name}.`;
     pruneOldMeals();
   } catch (err) {
     $("mealError").textContent = "Couldn't save that: " + (err?.message || "check your connection") + ".";
@@ -1392,10 +1400,20 @@ $("mealCancel").onclick = () => $("mealDialog").close();
 $("mealDelete").onclick = async () => {
   const day = mealEditing;
   if (!fsApi || !listRef || !day) return;
+  // Anything this meal added that's still needed more than once goes down by one.
+  const listed = new Set(meals[day]?.listed || []);
+  const lower = listItems.filter((i) => !i.got && qtyOf(i) > 1 && listed.has(ingKey(i.name)));
+  const seen = new Set();
+  const dropOne = lower.filter((i) => !seen.has(ingKey(i.name)) && seen.add(ingKey(i.name)));
   try {
-    await fsApi.updateDoc(listRef, new fsApi.FieldPath("meals", day), fsApi.deleteField());
+    const batch = fsApi.writeBatch(listRef.firestore);
+    batch.update(listRef, new fsApi.FieldPath("meals", day), fsApi.deleteField());
+    dropOne.forEach((i) => batch.update(fsApi.doc(fsApi.collection(listRef, "items"), i.id), { qty: qtyOf(i) - 1 }));
+    await batch.commit();
     $("mealDialog").close();
-    $("mealStatus").textContent = "Removed. Anything it added to the shopping list is still there.";
+    $("mealStatus").textContent = dropOne.length
+      ? `Removed. Shopping list: ${dropOne.map((i) => `${i.name} ×${qtyOf(i) - 1}`.replace(/ ×1$/, " back to 1")).join(", ")}. Everything else it added is still there.`
+      : "Removed. Anything it added to the shopping list is still there.";
   } catch (err) {
     $("mealError").textContent = "Couldn't remove it: " + (err?.message || "check your connection") + ".";
     $("mealError").hidden = false;

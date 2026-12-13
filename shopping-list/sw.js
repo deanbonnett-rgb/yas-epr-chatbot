@@ -1,7 +1,7 @@
 // Caches the app shell so it opens instantly (and offline, e.g. in a shop
 // with no signal). Firestore queues changes offline and syncs when back.
-const CACHE = "shopping-v18";
-const SHELL = ["./", "index.html", "app.js?v=18", "firebase-config.js?v=18", "manifest.webmanifest", "icon.svg"];
+const CACHE = "shopping-v19";
+const SHELL = ["./", "index.html", "app.js?v=19", "firebase-config.js?v=19", "manifest.webmanifest", "icon.svg"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: "reload" })))));

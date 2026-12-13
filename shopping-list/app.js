@@ -1,8 +1,8 @@
-import { firebaseConfig } from "./firebase-config.js?v=18";
+import { firebaseConfig } from "./firebase-config.js?v=19";
 
 // Bump this (and the ?v= in index.html and sw.js) with each update so phones never
 // mix an old app.js with a new index.html.
-const VERSION = 18;
+const VERSION = 19;
 
 const $ = (id) => document.getElementById(id);
 const FIREBASE = "https://www.gstatic.com/firebasejs/10.12.2";
@@ -163,6 +163,7 @@ let busy = false; // true while dragging, so a sync from the other phone doesn't
 // (so they go to the bottom), and dragging sets it halfway between the new neighbours.
 const key = (name) => name.trim().toLowerCase();
 const orderOf = (i) => i.order ?? i.createdAt;
+const qtyOf = (i) => (Number.isInteger(i.qty) && i.qty > 1 ? i.qty : 1);
 const byOrder = (a, b) => orderOf(a) - orderOf(b);
 // An item's shop, ignoring shops that have since been removed.
 const shopOf = (i) => (i.shop && shops.includes(i.shop) ? i.shop : null);
@@ -238,6 +239,13 @@ function itemRow(item) {
   name.className = "name";
   name.textContent = item.name;
   name.onclick = tick.onclick;
+  // How many you need, when it's been added more than once (e.g. mince for two meals).
+  if (qtyOf(item) > 1) {
+    const q = document.createElement("span");
+    q.className = "qty";
+    q.textContent = "×" + qtyOf(item);
+    name.append(q);
+  }
   // In the "All" view, show which shop each item is for.
   if (!shown() && shopOf(item)) {
     const tag = document.createElement("span");
@@ -298,6 +306,12 @@ function renderAddShop() {
 }
 
 function addItem(name, extra = {}, metaPatch, shop = defaultShop(name)) {
+  // Already on the list (not ticked yet)? Need one more of it instead of a second line.
+  const same = items.find((i) => !i.got && key(i.name) === key(name));
+  if (same) {
+    store.update(same.id, { qty: qtyOf(same) + 1 }, metaPatch || {});
+    return;
+  }
   // New items go to the bottom, in the order they were added (no `order`, so createdAt sorts them).
   store.addMany([{ name, shop, ...extra }], metaPatch);
 }
@@ -424,8 +438,9 @@ function addScanned() {
 // Edit an item's name and shop.
 let editing = null;
 function openEdit(item) {
-  editing = { id: item.id, shop: shopOf(item) };
+  editing = { id: item.id, shop: shopOf(item), qty: qtyOf(item) };
   $("editName").value = item.name;
+  $("editQty").textContent = editing.qty;
   renderEditShops();
   $("editShopRow").hidden = shops.length === 0;
   $("editDialog").showModal();
@@ -447,7 +462,7 @@ function saveEdit() {
   $("editDialog").close();
   if (!item || !name) return;
   // Remember this item's place and shop under its (possibly new) name.
-  store.update(item.id, { name, shop: editing.shop }, {
+  store.update(item.id, { name, shop: editing.shop, qty: editing.qty }, {
     shopOrder: { [key(name)]: orderOf(item) },
     itemShop: { [key(name)]: editing.shop },
   });
@@ -779,6 +794,8 @@ function wireUp() {
   $("priceFields").onkeydown = (e) => { if (e.key === "Enter") priceSave?.(); };
 
   $("editSave").onclick = saveEdit;
+  $("editLess").onclick = () => { if (editing && editing.qty > 1) $("editQty").textContent = --editing.qty; };
+  $("editMore").onclick = () => { if (editing && editing.qty < 99) $("editQty").textContent = ++editing.qty; };
   $("editCancel").onclick = () => $("editDialog").close();
   $("editName").onkeydown = (e) => { if (e.key === "Enter") saveEdit(); };
 
