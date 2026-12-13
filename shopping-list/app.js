@@ -1,8 +1,8 @@
-import { firebaseConfig } from "./firebase-config.js?v=17";
+import { firebaseConfig } from "./firebase-config.js?v=18";
 
 // Bump this (and the ?v= in index.html and sw.js) with each update so phones never
 // mix an old app.js with a new index.html.
-const VERSION = 17;
+const VERSION = 18;
 
 const $ = (id) => document.getElementById(id);
 const FIREBASE = "https://www.gstatic.com/firebasejs/10.12.2";
@@ -164,7 +164,6 @@ let busy = false; // true while dragging, so a sync from the other phone doesn't
 const key = (name) => name.trim().toLowerCase();
 const orderOf = (i) => i.order ?? i.createdAt;
 const byOrder = (a, b) => orderOf(a) - orderOf(b);
-const orderFor = (name) => shopOrder[key(name)] ?? Date.now();
 // An item's shop, ignoring shops that have since been removed.
 const shopOf = (i) => (i.shop && shops.includes(i.shop) ? i.shop : null);
 const rememberedShop = (name) => (shops.includes(itemShop[key(name)]) ? itemShop[key(name)] : null);
@@ -299,7 +298,8 @@ function renderAddShop() {
 }
 
 function addItem(name, extra = {}, metaPatch, shop = defaultShop(name)) {
-  store.addMany([{ name, order: orderFor(name), shop, ...extra }], metaPatch);
+  // New items go to the bottom, in the order they were added (no `order`, so createdAt sorts them).
+  store.addMany([{ name, shop, ...extra }], metaPatch);
 }
 
 // ---------- Barcode scanning ----------
@@ -696,7 +696,7 @@ function renderHistory() {
     add.onclick = () => {
       const names = checks.filter((c) => c.checked).map((c) => c.value);
       if (!names.length) return;
-      store.addMany(names.map((name) => ({ name, order: orderFor(name), shop: rememberedShop(name) })));
+      store.addMany(names.map((name) => ({ name, shop: rememberedShop(name) })));
       $("history").close();
     };
     if (!checks.length) add.disabled = true;
