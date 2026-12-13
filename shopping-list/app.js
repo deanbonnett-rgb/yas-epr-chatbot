@@ -1,8 +1,8 @@
-import { firebaseConfig } from "./firebase-config.js?v=19";
+import { firebaseConfig } from "./firebase-config.js?v=20";
 
 // Bump this (and the ?v= in index.html and sw.js) with each update so phones never
 // mix an old app.js with a new index.html.
-const VERSION = 19;
+const VERSION = 20;
 
 const $ = (id) => document.getElementById(id);
 const FIREBASE = "https://www.gstatic.com/firebasejs/10.12.2";
@@ -71,7 +71,7 @@ async function firebaseStore(code) {
         onStatus(snap.metadata.fromCache ? "Offline – changes will sync when you're back online" : "Synced");
       }, (err) => onStatus("Sync error: " + err.message));
       fs.onSnapshot(fs.query(itemsRef, fs.orderBy("createdAt")), (snap) => {
-        onItems(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+        onItems(snap.docs.map((d) => ({ id: d.id, ...d.data() })), snap.metadata.fromCache);
       }, (err) => onStatus("Sync error: " + err.message));
     },
     // Maps inside `patch` (like shopOrder) are merged key by key; everything else is replaced.
@@ -91,6 +91,15 @@ async function firebaseStore(code) {
       await batch.commit();
     },
     remove: (id) => fs.deleteDoc(fs.doc(itemsRef, id)),
+    // Fold repeated lines into one: `keep` gets the total, the rest are deleted.
+    async combine(groups) {
+      const batch = fs.writeBatch(db);
+      groups.forEach(({ keep, data, drop }) => {
+        batch.update(fs.doc(itemsRef, keep), data);
+        drop.forEach((id) => batch.delete(fs.doc(itemsRef, id)));
+      });
+      await batch.commit();
+    },
     async finishShop(ids, metaPatch) {
       const batch = fs.writeBatch(db);
       batch.set(listRef, metaPatch, { merge: true });
@@ -134,6 +143,13 @@ function localStore(code) {
       save();
     },
     remove(id) { state.items = state.items.filter((i) => i.id !== id); save(); },
+    combine(groups) {
+      groups.forEach(({ keep, data, drop }) => {
+        Object.assign(state.items.find((i) => i.id === keep) || {}, data);
+        state.items = state.items.filter((i) => !drop.includes(i.id));
+      });
+      save();
+    },
     finishShop(ids, metaPatch) {
       state.items = state.items.filter((i) => !ids.includes(i.id));
       merge(metaPatch);
@@ -821,6 +837,27 @@ function wireUp() {
   };
 }
 
+// Lists from before quantities existed can have the same thing on more than one line
+// (e.g. Mince twice). Fold those into one line with the total, e.g. Mince ×2.
+// Only unticked items; the line highest up the list is kept.
+let combining = false;
+function combineRepeats() {
+  if (combining || busy) return;
+  const groups = new Map();
+  items.filter((i) => !i.got).sort(byOrder).forEach((i) => {
+    const k = key(i.name);
+    groups.set(k, [...(groups.get(k) || []), i]);
+  });
+  const work = [...groups.values()].filter((g) => g.length > 1).map(([first, ...rest]) => ({
+    keep: first.id,
+    data: { qty: [first, ...rest].reduce((n, i) => n + qtyOf(i), 0), shop: shopOf(first) || rest.map(shopOf).find(Boolean) || null },
+    drop: rest.map((i) => i.id),
+  }));
+  if (!work.length) return;
+  combining = true;
+  Promise.resolve(store.combine(work)).catch(() => {}).finally(() => { combining = false; });
+}
+
 async function start() {
   if (firebaseConfig) {
     try { store = await firebaseStore(code); }
@@ -845,7 +882,7 @@ async function start() {
       if ($("history").open) renderHistory();
       if ($("settings").open) renderShopSettings();
     },
-    (list) => { items = list; renderItems(); },
+    (list, fromCache) => { items = list; renderItems(); if (!fromCache) combineRepeats(); },
     (msg) => { $("status").textContent = `${msg} · v${VERSION}`; },
   );
 }
