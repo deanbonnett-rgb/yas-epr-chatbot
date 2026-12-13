@@ -1,8 +1,8 @@
-import { firebaseConfig } from "./firebase-config.js?v=20";
+import { firebaseConfig } from "./firebase-config.js?v=21";
 
 // Bump this (and the ?v= in index.html and sw.js) with each update so phones never
 // mix an old app.js with a new index.html.
-const VERSION = 20;
+const VERSION = 21;
 
 const $ = (id) => document.getElementById(id);
 const FIREBASE = "https://www.gstatic.com/firebasejs/10.12.2";
@@ -67,7 +67,7 @@ async function firebaseStore(code) {
   return {
     subscribe(onMeta, onItems, onStatus) {
       fs.onSnapshot(listRef, { includeMetadataChanges: true }, (snap) => {
-        onMeta(snap.data() || {});
+        onMeta(snap.data() || {}, snap.metadata.fromCache);
         onStatus(snap.metadata.fromCache ? "Offline – changes will sync when you're back online" : "Synced");
       }, (err) => onStatus("Sync error: " + err.message));
       fs.onSnapshot(fs.query(itemsRef, fs.orderBy("createdAt")), (snap) => {
@@ -92,8 +92,9 @@ async function firebaseStore(code) {
     },
     remove: (id) => fs.deleteDoc(fs.doc(itemsRef, id)),
     // Fold repeated lines into one: `keep` gets the total, the rest are deleted.
-    async combine(groups) {
+    async combine(groups, metaPatch) {
       const batch = fs.writeBatch(db);
+      if (metaPatch) batch.set(listRef, metaPatch, { merge: true });
       groups.forEach(({ keep, data, drop }) => {
         batch.update(fs.doc(itemsRef, keep), data);
         drop.forEach((id) => batch.delete(fs.doc(itemsRef, id)));
@@ -143,7 +144,8 @@ function localStore(code) {
       save();
     },
     remove(id) { state.items = state.items.filter((i) => i.id !== id); save(); },
-    combine(groups) {
+    combine(groups, metaPatch) {
+      merge(metaPatch);
       groups.forEach(({ keep, data, drop }) => {
         Object.assign(state.items.find((i) => i.id === keep) || {}, data);
         state.items = state.items.filter((i) => !drop.includes(i.id));
@@ -853,9 +855,30 @@ function combineRepeats() {
     data: { qty: [first, ...rest].reduce((n, i) => n + qtyOf(i), 0), shop: shopOf(first) || rest.map(shopOf).find(Boolean) || null },
     drop: rest.map((i) => i.id),
   }));
-  if (!work.length) return;
+  if (!work.length) return qtyFromMeals();
   combining = true;
   Promise.resolve(store.combine(work)).catch(() => {}).finally(() => { combining = false; });
+}
+
+// Meals saved before v19 skipped an ingredient that was already on the list instead of
+// adding one more (Mince on two days showed as just Mince). Once per list, set each
+// unticked item to at least the number of meals from today on that put it there.
+let mealsMeta = null, metaFromServer = false, itemsFromServer = false, qtyChecked = false;
+function qtyFromMeals() {
+  if (qtyChecked || combining || !metaFromServer || !itemsFromServer || !mealsMeta) return;
+  qtyChecked = true;
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const need = new Map();
+  for (const [day, meal] of Object.entries(mealsMeta)) {
+    if (day < today || !Array.isArray(meal?.listed)) continue;
+    new Set(meal.listed.map(key)).forEach((k) => need.set(k, (need.get(k) || 0) + 1));
+  }
+  const seen = new Set();
+  const work = items.filter((i) => !i.got).sort(byOrder).filter((i) => !seen.has(key(i.name)) && seen.add(key(i.name)))
+    .filter((i) => (need.get(key(i.name)) || 0) > qtyOf(i))
+    .map((i) => ({ keep: i.id, data: { qty: need.get(key(i.name)) }, drop: [] }));
+  Promise.resolve(store.combine(work, { qtyFromMeals: true })).catch(() => { qtyChecked = false; });
 }
 
 async function start() {
@@ -868,7 +891,10 @@ async function start() {
   }
   wireUp();
   store.subscribe(
-    (meta) => {
+    (meta, fromCache) => {
+      mealsMeta = meta.meals || {};
+      if (meta.qtyFromMeals) qtyChecked = true;
+      if (!fromCache) { metaFromServer = true; combineRepeats(); }
       currentLookFor = meta.lookFor;
       pastShops = Array.isArray(meta.history) ? meta.history : [];
       shops = Array.isArray(meta.shops) ? meta.shops : [];
@@ -882,7 +908,7 @@ async function start() {
       if ($("history").open) renderHistory();
       if ($("settings").open) renderShopSettings();
     },
-    (list, fromCache) => { items = list; renderItems(); if (!fromCache) combineRepeats(); },
+    (list, fromCache) => { items = list; renderItems(); if (!fromCache) { itemsFromServer = true; combineRepeats(); } },
     (msg) => { $("status").textContent = `${msg} · v${VERSION}`; },
   );
 }
