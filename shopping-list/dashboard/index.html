@@ -71,6 +71,12 @@
   .meal-quick { flex-wrap: nowrap; overflow-x: auto; margin-bottom: 12px; padding-bottom: 2px; scrollbar-width: none; }
   .meal-quick::-webkit-scrollbar { display: none; }
   .meal-quick .shop-chip { flex: none; }
+  .ev-note { display: block; }
+  #evSkipOne { margin: -6px 0 12px; padding-left: 0; }
+  .meal-actions { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -4px 0 8px; }
+  .meal-actions:not(:has(button:not([hidden]))) { display: none; }
+  .cook { margin-left: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .recipe-link { display: inline-block; margin-top: 2px; font-size: 13px; font-weight: 600; color: var(--accent); text-decoration: none; }
   .field-label { display: block; font-weight: 600; font-size: 14px; margin: 4px 0 8px; }
   .field-error { color: var(--danger); font-size: 14px; margin: -4px 0 8px; }
   .text-input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); margin-bottom: 8px; }
@@ -350,6 +356,10 @@
     </div>
   </div>
   <p class="status" id="mealWeek"></p>
+  <div class="meal-actions">
+    <button class="link-btn" id="mealCopy" hidden>⧉ Copy last week</button>
+    <button class="link-btn" id="mealWeekAdd" hidden>🛒 Add this week's ingredients</button>
+  </div>
   <ul id="mealDays" aria-label="Meals this week"></ul>
   <p class="status" id="mealStatus">Tap a day to add what you're eating and what's in it. The ingredients go on the shopping list.</p>
   <button class="link-btn update-btn" type="button">Check for updates</button>
@@ -367,13 +377,17 @@
   <h2 id="mealHeading">Meal</h2>
   <form id="mealForm" autocomplete="off">
     <div id="mealQuickWrap" hidden>
-      <div class="field-label">Quick pick</div>
+      <div class="field-label" id="mealQuickLabel">Quick pick</div>
       <div class="shop-pick meal-quick" id="mealQuick"></div>
     </div>
     <label class="field-label" for="mealName">What are you eating?</label>
     <input id="mealName" placeholder="e.g. Spaghetti bolognese" enterkeyhint="next">
     <label class="field-label" for="mealIngredients">What's in it? One thing per line</label>
     <textarea id="mealIngredients" rows="6" placeholder="500g mince&#10;Spaghetti&#10;Chopped tomatoes&#10;Onion"></textarea>
+    <label class="field-label" for="mealLink">Recipe link (optional)</label>
+    <input id="mealLink" type="text" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://…" enterkeyhint="done">
+    <div class="field-label">Who's cooking?</div>
+    <div class="shop-pick" id="mealCook"></div>
     <label class="check-row"><input type="checkbox" id="mealAddToList" checked> Add the ingredients to the shopping list</label>
     <p class="field-hint" id="mealHint"></p>
     <p class="field-error" id="mealError" hidden></p>
@@ -392,7 +406,7 @@
     <input id="evName" placeholder="e.g. Dentist, Bin day, Mum's birthday" enterkeyhint="done">
     <div class="row2">
       <div><label class="field-label" for="evDate" id="evDateLabel">Day</label><input type="date" id="evDate"></div>
-      <div id="evEndWrap"><label class="field-label" for="evEnd">Until (optional)</label><input type="date" id="evEnd"></div>
+      <div id="evEndWrap"><label class="field-label" for="evEnd" id="evEndLabel">Until (optional)</label><input type="date" id="evEnd"></div>
     </div>
     <label class="field-label" for="evTime">Time (optional)</label>
     <input type="time" id="evTime">
@@ -400,6 +414,18 @@
     <div class="shop-pick" id="evWho"></div>
     <div class="field-label">Repeats</div>
     <div class="shop-pick" id="evRepeat"></div>
+    <div id="evRotateWrap" hidden>
+      <label class="field-label" for="evRotate">Takes turns between (optional)</label>
+      <input id="evRotate" placeholder="e.g. Black bin, Green bin" enterkeyhint="done">
+      <p class="field-hint">Each time it uses the next one, e.g. Bins – Black bin, then Bins – Green bin.</p>
+    </div>
+    <div id="evSkipWrap" hidden>
+      <div class="field-label">Skipped</div>
+      <div class="shop-pick" id="evSkips"></div>
+    </div>
+    <button type="button" class="link-btn" id="evSkipOne" hidden></button>
+    <label class="field-label" for="evNote">Notes or place (optional)</label>
+    <input id="evNote" placeholder="e.g. Bring the forms, or 12 High St" enterkeyhint="done" maxlength="200">
     <div class="field-label">Reminder</div>
     <div class="shop-pick" id="evRemind"></div>
     <p class="field-error" id="evError" hidden></p>
@@ -582,27 +608,52 @@ const WHO = ["a", "b", "both", "bday"];
 const ALL_WHO = [...WHO, "football"];
 let teams = []; // [{ id, name }] shared on the list record
 const REPEAT = [["none", "Doesn't repeat"], ["weekly", "Every week"], ["2w", "Every 2 weeks"], ["3w", "Every 3 weeks"], ["4w", "Every 4 weeks"], ["1m", "Every month"], ["yearly", "Every year"]];
-// Every 2/3/4 weeks and every month are saved as `every` with the first day in `start`. Their
-// `date` is always the next time it happens (moved on by the app after each one), so the home
-// connector sees an ordinary one-off event on that day and sends its reminder as usual.
-const EVERY = ["2w", "3w", "4w", "1m"];
-const everyLabel = { "2w": "every 2 weeks", "3w": "every 3 weeks", "4w": "every 4 weeks", "1m": "every month" };
-const repeatOf = (ev) => (EVERY.includes(ev.every) ? ev.every : ev.repeat === "weekly" || ev.repeat === "yearly" ? ev.repeat : "none");
+// Repeats the home connector already understands (every week / every year, nothing extra) are
+// saved as `repeat`. Everything else — every 2/3/4 weeks, every month, or any repeat with an end
+// date, skipped days or alternating names — is saved as `every` with the first day in `start`,
+// and its `date` is kept on the next time it happens (the app moves it on after each one), so
+// the connector sees an ordinary one-off event on that day and sends its reminder as usual.
+const EVERY = ["1w", "2w", "3w", "4w", "1m", "1y"];
+const everyLabel = { "1w": "every week", "2w": "every 2 weeks", "3w": "every 3 weeks", "4w": "every 4 weeks", "1m": "every month", "1y": "every year" };
+const toEvery = { weekly: "1w", yearly: "1y" }, fromEvery = { "1w": "weekly", "1y": "yearly" };
+const repeatOf = (ev) => (EVERY.includes(ev.every) ? fromEvery[ev.every] || ev.every : ev.repeat === "weekly" || ev.repeat === "yearly" ? ev.repeat : "none");
 const startOf = (ev) => (EVERY.includes(ev.every) && typeof ev.start === "string" && ev.start ? ev.start : ev.date);
+const skipsOf = (ev) => (Array.isArray(ev.skip) ? ev.skip.filter((d) => typeof d === "string") : []);
+const rotateOf = (ev) => (Array.isArray(ev.rotate) ? ev.rotate.filter((x) => typeof x === "string" && x.trim()) : []);
+const baseTitle = (ev) => (typeof ev.base === "string" && ev.base ? ev.base : ev.title);
+// Does the pattern land on `day` (ignoring end date and skips)?
 function everyHits(every, start, day) {
   if (day < start) return false;
-  if (every === "1m") {
-    const s = parse(start), d = parse(day);
+  const s = parse(start), d = parse(day);
+  if (every === "1m" || every === "1y") {
+    if (every === "1y" && d.getMonth() !== s.getMonth()) return false;
     const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); // e.g. the 31st falls on the 30th in shorter months
     return d.getDate() === Math.min(s.getDate(), last);
   }
-  return Math.round((parse(day) - parse(start)) / 864e5) % (7 * Number(every[0])) === 0;
+  return Math.round((d - s) / 864e5) % (7 * Number(every[0])) === 0;
 }
-// The first day on or after `from` that it happens.
-function nextHit(every, start, from) {
-  let day = start > from ? start : from;
-  for (let i = 0; i < 400; i++, day = addDays(day, 1)) if (everyHits(every, start, day)) return day;
-  return start;
+const hitsOn = (ev, day) => everyHits(ev.every, startOf(ev), day) && !(ev.until && day > ev.until) && !skipsOf(ev).includes(day);
+// The first day on or after `from` that it happens (null once it has ended).
+function nextHit(ev, from) {
+  let day = startOf(ev) > from ? startOf(ev) : from;
+  for (let i = 0; i < 800; i++, day = addDays(day, 1)) {
+    if (ev.until && day > ev.until) return null;
+    if (hitsOn(ev, day)) return day;
+  }
+  return null;
+}
+// Which time this is (0 = the first), for alternating names like Black bin / Green bin.
+function nthTime(ev, day) {
+  const s = parse(startOf(ev)), d = parse(day);
+  if (ev.every === "1m") return (d.getFullYear() - s.getFullYear()) * 12 + d.getMonth() - s.getMonth();
+  if (ev.every === "1y") return d.getFullYear() - s.getFullYear();
+  return Math.round((d - s) / 864e5 / (7 * Number(ev.every[0])));
+}
+// The name for one day, e.g. "Bins – Black bin".
+function titleOn(ev, day) {
+  const r = rotateOf(ev);
+  if (!r.length || !EVERY.includes(ev.every) || !day) return baseTitle(ev);
+  return `${baseTitle(ev)} – ${r[((nthTime(ev, day) % r.length) + r.length) % r.length]}`;
 }
 const REMIND = [["none", "None"], ["at", "On the day"], ["1h", "1 hour before"], ["1d", "Day before"], ["2d", "2 days before"], ["1w", "A week before"]];
 const remindLabel = (r) => (REMIND.find(([v]) => v === r) || [])[1];
@@ -613,16 +664,23 @@ const newId = () => (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") :
 
 // Once one has been, move its `date` on to the next time, so its reminder is sent for that too.
 // Every device does the same sum, so two doing it at once write the same thing.
+// Its title moves on too when it alternates (so the reminder says "Bins – Green bin").
 function moveRepeatsOn() {
   if (!fsApi || !listRef) return;
   const today = todayISO();
-  const moves = events.filter((ev) => EVERY.includes(ev.every)).map((ev) => [ev.id, nextHit(ev.every, startOf(ev), today)]).filter(([id, d]) => d !== events.find((e) => e.id === id).date);
-  if (!moves.length) return;
-  fsApi.updateDoc(listRef, ...moves.flatMap(([id, d]) => [new fsApi.FieldPath("events", id, "date"), d])).catch(() => {});
+  const args = [];
+  events.filter((ev) => EVERY.includes(ev.every)).forEach((ev) => {
+    const next = nextHit(ev, today);
+    if (!next) return; // finished: leave it on its last day
+    if (next !== ev.date) args.push(new fsApi.FieldPath("events", ev.id, "date"), next);
+    const t = titleOn(ev, next);
+    if (rotateOf(ev).length && t !== ev.title) args.push(new fsApi.FieldPath("events", ev.id, "title"), t);
+  });
+  if (args.length) fsApi.updateDoc(listRef, ...args).catch(() => {});
 }
 
 function occursOn(ev, day) {
-  if (EVERY.includes(ev.every)) return everyHits(ev.every, startOf(ev), day);
+  if (EVERY.includes(ev.every)) return hitsOn(ev, day);
   if (!ev.date || day < ev.date) return false;
   if (ev.repeat === "weekly") return Math.round((parse(day) - parse(ev.date)) / 864e5) % 7 === 0;
   if (ev.repeat === "yearly") return day.slice(5) === ev.date.slice(5);
@@ -632,7 +690,7 @@ function occursOn(ev, day) {
 const endOf = (ev) => (repeatOf(ev) === "none" && typeof ev.endDate === "string" && ev.endDate > ev.date ? ev.endDate : ev.date);
 const isSpan = (ev) => endOf(ev) !== ev.date;
 const rangeText = (ev) => shortDate(ev.date) + " – " + shortDate(endOf(ev));
-const eventsOn = (day) => events.filter((e) => occursOn(e, day)).sort((a, b) => (a.time || "").localeCompare(b.time || "") || a.title.localeCompare(b.title));
+const eventsOn = (day) => events.filter((e) => occursOn(e, day)).sort((a, b) => (a.time || "").localeCompare(b.time || "") || baseTitle(a).localeCompare(baseTitle(b)));
 const timeText = (ev) => ev.time || "All day";
 
 function goToDay(day) { selected = day; view = parse(day); view.setDate(1); renderCal(); }
@@ -658,7 +716,7 @@ function renderGrid() {
     const dots = el("span", "dots");
     list.slice(0, 4).forEach((e) => dots.append(el("i", "who-" + whoOf(e))));
     const lbls = el("span", "lbls");
-    list.slice(0, 2).forEach((e) => lbls.append(el("span", "lbl who-" + whoOf(e), (whoOf(e) === "bday" ? "🎂 " : icon(e) + (e.time ? e.time + " " : "")) + e.title)));
+    list.slice(0, 2).forEach((e) => lbls.append(el("span", "lbl who-" + whoOf(e), (whoOf(e) === "bday" ? "🎂 " : icon(e) + (e.time ? e.time + " " : "")) + titleOn(e, day))));
     if (list.length > 2) lbls.append(el("span", "more", `+${list.length - 2} more`));
     b.append(dots, lbls);
     b.onclick = () => { selected = day; if (d.getMonth() !== view.getMonth()) view = new Date(d.getFullYear(), d.getMonth(), 1); renderCal(); };
@@ -670,20 +728,21 @@ function eventRow(ev, day, withDate) {
   const synced = !!ev.source;
   const li = el("li", "ev who-" + whoOf(ev) + (synced ? "" : " tappable"));
   li.append(el("span", "bar"), el("span", "when", withDate ? shortDate(day).replace(/ \w+$/, "") : timeText(ev)));
-  const what = el("span", "what", icon(ev) + ev.title);
+  const what = el("span", "what", icon(ev) + titleOn(ev, day));
   const bits = [synced && ev.location ? ev.location : whoName(whoOf(ev))];
   if (isSpan(ev)) bits.unshift(rangeText(ev));
   else if (withDate) bits.unshift(timeText(ev));
   if (ev.repeat === "weekly") bits.push("every week");
   if (ev.repeat === "yearly") bits.push("every year");
-  if (EVERY.includes(ev.every)) bits.push(everyLabel[ev.every]);
+  if (EVERY.includes(ev.every)) bits.push(everyLabel[ev.every] + (ev.until ? " until " + shortDate(ev.until) : ""));
   if (ev.remind && ev.remind !== "none") bits.push("🔔 " + remindLabel(ev.remind).toLowerCase());
   what.append(el("small", null, bits.join(" · ")));
+  if (!synced && ev.note) what.append(el("small", "ev-note", "📝 " + ev.note));
   li.append(what);
   if (synced) return li; // fixtures come from the feed, so they aren't edited here
   li.tabIndex = 0;
-  li.onclick = () => openEvent(ev);
-  li.onkeydown = (e) => { if (e.key === "Enter") openEvent(ev); };
+  li.onclick = () => openEvent(ev, day);
+  li.onkeydown = (e) => { if (e.key === "Enter") openEvent(ev, day); };
   return li;
 }
 function renderDay() {
@@ -714,7 +773,7 @@ function renderToday() {
   $("todayList").replaceChildren(...list.map((e) => {
     const li = el("li", "ev who-" + whoOf(e));
     li.append(el("span", "bar"), el("span", "when", timeText(e)));
-    const w = el("span", "what", icon(e) + e.title);
+    const w = el("span", "what", icon(e) + titleOn(e, t));
     w.append(el("small", null, (isSpan(e) ? "Until " + shortDate(endOf(e)) + " · " : "") + whoName(whoOf(e))));
     li.append(w);
     return li;
@@ -744,20 +803,28 @@ function renderPickers() {
   pickRow($("evWho"), WHO.map((w) => [w, (w === "bday" ? "🎂 " : "") + whoName(w), "who-" + w]), editing.who, (v) => { editing.who = v; if (v === "bday") editing.repeat = "yearly"; renderPickers(); });
   pickRow($("evRepeat"), REPEAT, editing.repeat, (v) => { editing.repeat = v; renderPickers(); });
   pickRow($("evRemind"), REMIND, editing.remind, (v) => { editing.remind = v; renderPickers(); });
-  // "Until" is for one-off stretches like annual leave; repeating events are single days.
-  $("evEndWrap").style.visibility = editing.repeat === "none" ? "visible" : "hidden";
-  $("evDateLabel").textContent = editing.repeat === "none" ? "Day" : "First day";
+  // "Until": for a one-off, the last day of a stretch like annual leave; for a repeat, when it stops.
+  const rep = editing.repeat !== "none";
+  $("evEndLabel").textContent = rep ? "Repeat until (optional)" : "Until (optional)";
+  $("evDateLabel").textContent = rep ? "First day" : "Day";
+  $("evRotateWrap").hidden = !rep;
+  $("evSkipWrap").hidden = !rep || !editing.skip.length;
+  pickRow($("evSkips"), editing.skip.slice().sort().map((d) => [d, shortDate(d) + "  ✕"]), null, (d) => { editing.skip = editing.skip.filter((x) => x !== d); renderPickers(); });
+  $("evSkipOne").hidden = !(rep && editing.id && editing.day && !editing.skip.includes(editing.day));
+  $("evSkipOne").textContent = `Skip just this one (${editing.day ? shortDate(editing.day) : ""})`;
 }
-function openEvent(ev) {
+function openEvent(ev, day) {
   if (!listRef) { setTab("list"); return; }
-  editing = ev ? { id: ev.id, who: whoOf(ev), repeat: repeatOf(ev), remind: ev.remind || "none" }
-    : { id: null, who: storageGet("lastWho") || "both", repeat: "none", remind: storageGet("lastRemind") || "1d" };
+  editing = ev ? { id: ev.id, who: whoOf(ev), repeat: repeatOf(ev), remind: ev.remind || "none", skip: skipsOf(ev), day: day || null }
+    : { id: null, who: storageGet("lastWho") || "both", repeat: "none", remind: storageGet("lastRemind") || "1d", skip: [], day: null };
   if (!WHO.includes(editing.who)) editing.who = "both";
   $("evHeading").textContent = ev ? "Edit event" : "Add to calendar";
-  $("evName").value = ev?.title || "";
+  $("evName").value = ev ? baseTitle(ev) : "";
   $("evDate").value = ev ? startOf(ev) : selected;
   $("evTime").value = ev?.time || "";
-  $("evEnd").value = ev && isSpan(ev) ? endOf(ev) : "";
+  $("evEnd").value = ev ? (isSpan(ev) ? endOf(ev) : ev.until || "") : "";
+  $("evNote").value = ev?.note || "";
+  $("evRotate").value = ev ? rotateOf(ev).join(", ") : "";
   $("evError").hidden = true;
   $("evDelete").hidden = !ev;
   $("evDelete").textContent = "Delete";
@@ -771,22 +838,47 @@ $("evForm").onsubmit = async (e) => {
   e.preventDefault();
   const title = $("evName").value.trim();
   const date = $("evDate").value;
-  const end = editing.repeat === "none" ? $("evEnd").value : "";
+  const end = $("evEnd").value;
   const problem = !title ? "Add what it is, like Dentist." : !date ? "Pick a day."
-    : end && end < date ? "The Until date is before the start day." : null;
+    : end && end < date ? "The Until date is before the first day." : null;
   $("evError").textContent = problem || "";
   $("evError").hidden = !problem;
   if (problem) return;
   const id = editing.id || newId();
   storageSet("lastRemind", editing.remind);
-  const custom = EVERY.includes(editing.repeat);
-  const data = { remind: editing.remind, title, date, endDate: end && end > date ? end : "", time: $("evTime").value || "", who: editing.who, repeat: custom ? "none" : editing.repeat, createdAt: events.find((x) => x.id === id)?.createdAt || Date.now() };
-  if (custom) Object.assign(data, { every: editing.repeat, start: date, date: nextHit(editing.repeat, date, todayISO()) });
-  else Object.assign(data, { every: fsApi.deleteField(), start: fsApi.deleteField() });
+  const rep = editing.repeat !== "none";
+  const data = repeatFields({
+    remind: editing.remind, title, date, endDate: !rep && end > date ? end : "", time: $("evTime").value || "", who: editing.who,
+    note: $("evNote").value.trim().slice(0, 200), createdAt: events.find((x) => x.id === id)?.createdAt || Date.now(),
+  }, editing.repeat, { until: rep ? end : "", skip: editing.skip, rotate: rep ? $("evRotate").value.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 6) : [] });
   if (editing.who !== "bday") storageSet("lastWho", editing.who);
   $("eventDialog").close();
   await save(() => fsApi.setDoc(listRef, { events: { [id]: data } }, { merge: true }));
   goToDay(date);
+};
+// How a repeat is stored (see the note by EVERY): plain weekly/yearly when nothing extra is
+// set, otherwise as `every` with its date on the next time it happens.
+function repeatFields(data, repeat, { until, skip, rotate }) {
+  const del = fsApi.deleteField();
+  const plain = { every: del, start: del, until: del, skip: del, rotate: del, base: del };
+  if (repeat === "none" || ((repeat === "weekly" || repeat === "yearly") && !until && !skip.length && !rotate.length))
+    return { ...data, ...plain, repeat };
+  const ev = { every: toEvery[repeat] || repeat, start: data.date, until: until || "", skip, rotate };
+  const next = nextHit(ev, todayISO()) || data.date;
+  return {
+    ...data, ...plain, repeat: "none", every: ev.every, start: data.date, date: next,
+    ...(until ? { until } : {}), ...(skip.length ? { skip } : {}),
+    ...(rotate.length ? { rotate, base: data.title, title: titleOn({ ...ev, title: data.title, base: data.title }, next) } : {}),
+  };
+}
+// Skip one day of a repeat (e.g. bins moved for a bank holiday), straight away.
+$("evSkipOne").onclick = async () => {
+  const ev = events.find((x) => x.id === editing.id);
+  if (!ev || !editing.day) return;
+  const data = repeatFields({ ...ev, title: baseTitle(ev), date: startOf(ev) }, repeatOf(ev), { until: ev.until || "", skip: [...skipsOf(ev), editing.day], rotate: rotateOf(ev) });
+  delete data.id;
+  $("eventDialog").close();
+  await save(() => fsApi.setDoc(listRef, { events: { [ev.id]: data } }, { merge: true }));
 };
 let delTimer = null;
 $("evDelete").onclick = async () => {
@@ -864,6 +956,7 @@ async function connectFirebase() {
       if ("lightsShown" in m) { shownIds = Array.isArray(m.lightsShown) ? m.lightsShown : null; if (lights.length && !choosing) renderLights(); }
       teams = Array.isArray(m.footballTeams) ? m.footballTeams.filter((t) => t && /^\d+$/.test(String(t.id))) : [];
       meals = m.meals && typeof m.meals === "object" ? m.meals : {};
+      recipes = m.recipes && typeof m.recipes === "object" ? m.recipes : {};
       listShops = Array.isArray(m.shops) ? m.shops : [];
       itemShopMap = m.itemShop && typeof m.itemShop === "object" ? m.itemShop : {};
       mealsLoaded = true;
@@ -1328,6 +1421,7 @@ twoStep($("setForgetLights"), "Tap again to forget", () => { storageDel(LIGHTS_K
 // Meals — what you're eating each day and what's in it. Saved on the shared
 // list record (meals.<date>), and the ingredients go onto the shopping list.
 // =====================================================================
+let recipes = {};
 let meals = {}, mealsLoaded = false, itemsLoaded = false, listItems = [], listShops = [], itemShopMap = {};
 const mondayOf = (day) => { const d = parse(day); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return iso(d); };
 let mealWeek = mondayOf(todayISO());
@@ -1360,8 +1454,16 @@ function renderMeals() {
     date.append(el("b", null, d.toLocaleDateString("en-GB", { weekday: "short" })), el("span", null, d.toLocaleDateString("en-GB", { day: "numeric", month: "short" })));
     const what = el("span", "md-what");
     if (meal?.name) {
-      what.append(el("span", null, meal.name));
+      const title = el("span", null, meal.name);
+      if (meal.cook) title.append(el("span", "cook", "👩‍🍳 " + (meal.cook === "both" ? "Both" : names[meal.cook] || "")));
+      what.append(title);
       if (meal.ingredients?.length) what.append(el("small", null, meal.ingredients.join(", ")));
+      if (meal.link) {
+        const a = el("a", "recipe-link", "Recipe ↗");
+        a.href = meal.link; a.target = "_blank"; a.rel = "noopener";
+        a.onclick = (e) => e.stopPropagation();
+        what.append(a);
+      }
     } else {
       what.append(el("span", "add", "+ Add a meal"));
     }
@@ -1371,6 +1473,12 @@ function renderMeals() {
     rows.push(li);
   }
   $("mealDays").replaceChildren(...rows);
+  // Days that are empty this week but had a meal the week before.
+  const copyable = [0, 1, 2, 3, 4, 5, 6].filter((i) => !meals[addDays(mealWeek, i)]?.name && meals[addDays(mealWeek, i - 7)]?.name).length;
+  $("mealCopy").hidden = !(copyable && addDays(mealWeek, 6) >= today);
+  const toList = weekToList();
+  $("mealWeekAdd").hidden = !toList.length;
+  $("mealWeekAdd").textContent = `🛒 Add this week's ingredients (${toList.reduce((n, t) => n + t.fresh.length, 0)})`;
   const tonight = meals[today]?.name;
   $("glanceMeal").hidden = !tonight;
   $("glanceMeal").textContent = tonight ? "🍽 Tonight: " + tonight : "";
@@ -1384,6 +1492,9 @@ function openMeal(day) {
   $("mealHeading").textContent = longDate(day);
   $("mealName").value = meal?.name || "";
   $("mealIngredients").value = (meal?.ingredients || []).join("\n");
+  $("mealLink").value = meal?.link || "";
+  mealCook = meal?.cook || "";
+  renderCookPick();
   $("mealAddToList").checked = true;
   $("mealHint").textContent = meal?.listed?.length
     ? "Only new ingredients get added. Anything this meal already added stays as it is."
@@ -1395,11 +1506,18 @@ function openMeal(day) {
 }
 
 // Quick picks for a new meal: nights off, plus meals you've had recently (with what was in them).
-function renderMealQuick(show) {
+// Saved recipes come first (most recently used), then recent meals from before recipes were saved.
+function mealPicks() {
   const seen = new Set();
-  const recent = Object.entries(meals).sort(([a], [b]) => (a < b ? 1 : -1)).map(([, m]) => m)
-    .filter((m) => m?.name && m.ingredients?.length && !seen.has(ingKey(m.name)) && seen.add(ingKey(m.name))).slice(0, 8);
-  const picks = [...["Eating out", "Takeaway", "Leftovers"].map((name) => ({ name, ingredients: [] })), ...recent];
+  const fromRecipes = Object.values(recipes).filter((r) => r?.name).sort((a, b) => (b.usedAt || 0) - (a.usedAt || 0));
+  const recent = Object.entries(meals).sort(([a], [b]) => (a < b ? 1 : -1)).map(([, m]) => m).filter((m) => m?.name && m.ingredients?.length);
+  return [...fromRecipes, ...recent].filter((m) => !seen.has(ingKey(m.name)) && seen.add(ingKey(m.name)));
+}
+function renderMealQuick(show) {
+  const typed = ingKey($("mealName").value);
+  const saved = mealPicks().filter((m) => !typed || ingKey(m.name).includes(typed));
+  const picks = [...(typed ? [] : NIGHTS_OFF.map((name) => ({ name, ingredients: [] }))), ...saved.slice(0, typed ? 12 : 10)];
+  $("mealQuickLabel").textContent = typed ? (picks.length ? "Saved meals" : "") : "Quick pick";
   $("mealQuick").replaceChildren(...picks.map((m) => {
     const b = document.createElement("button");
     b.type = "button";
@@ -1408,51 +1526,74 @@ function renderMealQuick(show) {
     b.onclick = () => {
       $("mealName").value = m.name;
       $("mealIngredients").value = (m.ingredients || []).join("\n");
+      $("mealLink").value = m.link || "";
       $("mealQuickWrap").hidden = true;
     };
     return b;
   }));
-  $("mealQuickWrap").hidden = !show;
+  $("mealQuickWrap").hidden = !show || !picks.length;
 }
+let mealCook = "";
+function renderCookPick() {
+  pickRow($("mealCook"), [["a", names.a], ["b", names.b], ["both", "Both"], ["", "Not set"]], mealCook, (v) => { mealCook = v; renderCookPick(); });
+}
+
+// Puts ingredients on the shopping list in one batch: new ones as new lines, and ones already
+// there (not ticked) go up by one for each meal that needs them, e.g. Mince ×3 for three meals.
+function queueIngredients(batch, names) {
+  const fs = fsApi, col = fs.collection(listRef, "items");
+  const onList = new Map(), fresh = new Map();
+  listItems.filter((i) => !i.got).forEach((i) => { if (!onList.has(ingKey(i.name))) onList.set(ingKey(i.name), { item: i, more: 0 }); });
+  names.forEach((g) => {
+    const k = ingKey(g);
+    if (onList.has(k)) onList.get(k).more++;
+    else if (fresh.has(k)) fresh.get(k).n++;
+    else fresh.set(k, { name: g, n: 1 });
+  });
+  const now = Date.now();
+  const me = ["a", "b"].includes(storageGet("me")) ? { by: storageGet("me") } : {};
+  [...fresh.values()].forEach((f, i) => {
+    const remembered = itemShopMap[ingKey(f.name)];
+    batch.set(fs.doc(col), { name: f.name, got: false, createdAt: now + i, shop: listShops.includes(remembered) ? remembered : null, ...(f.n > 1 ? { qty: f.n } : {}), ...me });
+  });
+  const bumped = [...onList.values()].filter((o) => o.more);
+  bumped.forEach((o) => batch.update(fs.doc(col, o.item.id), { qty: qtyOf(o.item) + o.more }));
+  const bits = [];
+  if (fresh.size) bits.push(`added ${fresh.size} item${fresh.size === 1 ? "" : "s"}`);
+  if (bumped.length) bits.push(bumped.map((o) => `${o.item.name} ×${qtyOf(o.item) + o.more}`).join(", "));
+  return bits.join("; ");
+}
+const NIGHTS_OFF = ["Eating out", "Takeaway", "Leftovers"];
+const notReady = () => !fsApi || !listRef || !mealsLoaded || !itemsLoaded;
 
 async function saveMeal(e) {
   e.preventDefault();
   const day = mealEditing;
   const name = $("mealName").value.trim();
   const ingredients = splitIngredients($("mealIngredients").value);
+  const link = $("mealLink").value.trim();
   if (!name) { $("mealError").textContent = "Type what you're eating, e.g. Spaghetti bolognese."; $("mealError").hidden = false; $("mealName").focus(); return; }
+  if (link && !/^https?:\/\/\S+$/i.test(link)) { $("mealError").textContent = "The recipe link should start with https://"; $("mealError").hidden = false; $("mealLink").focus(); return; }
   // Wait until the list has loaded, so nothing already on it gets added twice.
-  if (!fsApi || !listRef || !mealsLoaded || !itemsLoaded) { $("mealError").textContent = "Still loading your shopping list. Try again in a moment."; $("mealError").hidden = false; return; }
+  if (notReady()) { $("mealError").textContent = "Still loading your shopping list. Try again in a moment."; $("mealError").hidden = false; return; }
   const fs = fsApi;
   const before = meals[day] || {};
   const listed = new Set(before.listed || []);
-  // Ingredients not already sent from this meal go onto the list. If one is already on it
-  // (not ticked yet), it needs one more instead of a second line, e.g. mince for two meals.
-  const onList = new Map();
-  listItems.filter((i) => !i.got).forEach((i) => { if (!onList.has(ingKey(i.name))) onList.set(ingKey(i.name), i); });
+  // Only ingredients this meal hasn't already put on the list.
   const fresh = $("mealAddToList").checked ? ingredients.filter((g) => !listed.has(ingKey(g))) : [];
-  const toAdd = fresh.filter((g) => !onList.has(ingKey(g)));
-  const toBump = fresh.filter((g) => onList.has(ingKey(g))).map((g) => onList.get(ingKey(g)));
   if ($("mealAddToList").checked) ingredients.forEach((g) => listed.add(ingKey(g)));
   const keepListed = [...listed].filter((k) => ingredients.some((g) => ingKey(g) === k));
   $("mealSave").disabled = true;
   try {
     const batch = fs.writeBatch(listRef.firestore);
-    batch.set(listRef, { meals: { [day]: { name, ingredients, listed: keepListed, updatedAt: Date.now() } } }, { merge: true });
-    const now = Date.now();
-    toAdd.forEach((g, i) => {
-      const remembered = itemShopMap[ingKey(g)];
-      batch.set(fs.doc(fs.collection(listRef, "items")), { name: g, got: false, createdAt: now + i, shop: listShops.includes(remembered) ? remembered : null });
-    });
-    toBump.forEach((item) => batch.update(fs.doc(fs.collection(listRef, "items"), item.id), { qty: qtyOf(item) + 1 }));
+    batch.set(listRef, { meals: { [day]: { name, ingredients, listed: keepListed, link, cook: mealCook, updatedAt: Date.now() } } }, { merge: true });
+    // Remember it as a recipe, so it's one tap next time.
+    if ((ingredients.length || link) && !NIGHTS_OFF.some((n) => ingKey(n) === ingKey(name)))
+      batch.set(listRef, { recipes: { [ingKey(name)]: { name, ingredients, link, usedAt: Date.now() } } }, { merge: true });
+    const summary = fresh.length ? queueIngredients(batch, fresh) : "";
     await batch.commit();
     $("mealDialog").close();
-    const bits = [];
-    if (toAdd.length) bits.push(`added ${toAdd.length} item${toAdd.length === 1 ? "" : "s"}`);
-    if (toBump.length) bits.push(`${toBump.map((i) => `${i.name} ×${qtyOf(i) + 1}`).join(", ")}`);
-    $("mealStatus").textContent = bits.length
-      ? `Saved ${name}. Shopping list: ${bits.join("; ")}.`
-      : `Saved ${name}.`;
+    $("mealStatus").textContent = summary ? `Saved ${name}. Shopping list: ${summary}.` : `Saved ${name}.`;
     pruneOldMeals();
   } catch (err) {
     $("mealError").textContent = "Couldn't save that: " + (err?.message || "check your connection") + ".";
@@ -1460,6 +1601,46 @@ async function saveMeal(e) {
   } finally {
     $("mealSave").disabled = false;
   }
+}
+
+// Ingredients from this week's meals that haven't gone on the list yet (e.g. copied meals).
+function weekToList() {
+  const out = [];
+  for (let i = 0; i < 7; i++) {
+    const day = addDays(mealWeek, i);
+    const m = meals[day];
+    if (!m?.ingredients?.length || day < todayISO()) continue;
+    const listed = new Set(m.listed || []);
+    const fresh = m.ingredients.filter((g) => !listed.has(ingKey(g)));
+    if (fresh.length) out.push({ day, fresh, listed: [...new Set([...(m.listed || []), ...fresh.map(ingKey)])] });
+  }
+  return out;
+}
+async function addWeekToList() {
+  if (notReady()) { $("mealStatus").textContent = "Still loading your shopping list. Try again in a moment."; return; }
+  const todo = weekToList();
+  if (!todo.length) return;
+  const batch = fsApi.writeBatch(listRef.firestore);
+  todo.forEach((t) => batch.set(listRef, { meals: { [t.day]: { listed: t.listed } } }, { merge: true }));
+  const summary = queueIngredients(batch, todo.flatMap((t) => t.fresh));
+  try { await batch.commit(); $("mealStatus").textContent = `Shopping list: ${summary}.`; }
+  catch (err) { $("mealStatus").textContent = "Couldn't add them: " + (err?.message || "check your connection") + "."; }
+}
+
+// Copy last week's meals into the empty days of the week on screen (not onto the list yet).
+async function copyLastWeek() {
+  if (notReady()) return;
+  const copies = {};
+  for (let i = 0; i < 7; i++) {
+    const from = meals[addDays(mealWeek, i - 7)], day = addDays(mealWeek, i);
+    if (from?.name && !meals[day]?.name) copies[day] = { name: from.name, ingredients: from.ingredients || [], listed: [], link: from.link || "", cook: from.cook || "", updatedAt: Date.now() };
+  }
+  const n = Object.keys(copies).length;
+  if (!n) return;
+  try {
+    await fsApi.setDoc(listRef, { meals: copies }, { merge: true });
+    $("mealStatus").textContent = `Copied ${n} meal${n === 1 ? "" : "s"} from last week. Tap “Add this week's ingredients” when you're happy with them.`;
+  } catch (err) { $("mealStatus").textContent = "Couldn't copy: " + (err?.message || "check your connection") + "."; }
 }
 
 // Keep the list record small: forget meals more than 8 weeks old.
@@ -1472,6 +1653,9 @@ function pruneOldMeals() {
 }
 
 $("mealForm").onsubmit = saveMeal;
+$("mealCopy").onclick = copyLastWeek;
+$("mealWeekAdd").onclick = addWeekToList;
+$("mealName").oninput = () => { if (!meals[mealEditing]) renderMealQuick(true); };
 $("mealCancel").onclick = () => $("mealDialog").close();
 $("mealDelete").onclick = async () => {
   const day = mealEditing;

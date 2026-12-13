@@ -135,6 +135,26 @@
     .in-frame .toast { bottom: 16px; }
     .toast-btn { background: none; color: #7fd3a3; font-weight: 700; padding: 2px 4px; }
     @media (prefers-color-scheme: dark) { .toast-btn { color: #2f7d4f; } }
+    .head-links { display: flex; gap: 6px; }
+    .head-links .link-btn { font-size: 13px; }
+    .note { display: block; font-size: 13px; color: var(--muted); margin-top: 1px; }
+    .who { display: inline-grid; place-items: center; width: 18px; height: 18px; margin-left: 6px; border-radius: 50%;
+      font-size: 11px; font-weight: 700; vertical-align: 2px; background: var(--line); color: var(--muted); }
+    .who-a { background: #dbe6fb; color: #2b5bb8; }
+    .who-b { background: #d8eef8; color: #1b7fab; }
+    @media (prefers-color-scheme: dark) { .who-a { background: #22324f; color: #a9c3f5; } .who-b { background: #1d3742; color: #93d2ee; } }
+    .pending { margin-left: 6px; font-size: 11px; color: var(--warn); opacity: 0; animation: show-late 0s linear 2s forwards; }
+    .pending::before { content: "⏳ "; }
+    @keyframes show-late { to { opacity: 1; } }
+    .usuals { max-height: 50vh; overflow-y: auto; margin-bottom: 12px; }
+    .usuals label { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+    .usuals label span { flex: 1; }
+    .usuals label small { color: var(--muted); font-size: 12px; }
+    .usuals input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
+    .usuals .already { color: var(--muted); }
+    .shop-setting .budget { margin-left: auto; margin-right: 10px; font-weight: 400; color: var(--muted); }
+    dialog .shop-setting .budget input { width: 84px; margin: 0; padding: 6px 8px; text-align: right; }
+    .small-note { font-size: 13px !important; }
     details.join summary { cursor: pointer; font-weight: 600; color: var(--muted); font-size: 15px; }
     details.join[open] summary { margin-bottom: 4px; }
 
@@ -232,7 +252,13 @@
 
   <div class="shopbar" id="shopBar" aria-label="Show items for shop"></div>
 
-  <div class="section-title" id="todoHeader" hidden><span id="todoCount">To get</span></div>
+  <div class="section-title" id="todoHeader" hidden>
+    <span id="todoCount">To get</span>
+    <span class="head-links">
+      <button class="link-btn" id="walkBtn" hidden aria-pressed="true">↕ Walking order: on</button>
+      <button class="link-btn" id="usualsBtn" hidden>⭐ Usuals</button>
+    </span>
+  </div>
   <ul id="todoList"></ul>
   <div class="empty" id="emptyMsg" hidden>Nothing on the list yet.</div>
 
@@ -275,9 +301,20 @@
   <div class="row"><button class="btn secondary" id="closeHistory">Close</button></div>
 </dialog>
 
+<dialog id="usualsDialog">
+  <h2>⭐ Usuals</h2>
+  <p>Things you buy most shops. Tick what you need this time.</p>
+  <div class="usuals" id="usualsList"></div>
+  <div class="row">
+    <button class="btn secondary" id="usualsClose">Close</button>
+    <button class="btn" id="usualsAdd" disabled>Tick what you need</button>
+  </div>
+</dialog>
+
 <dialog id="editDialog">
   <h2>Edit item</h2>
   <input id="editName" aria-label="Item name" enterkeyhint="done">
+  <input id="editNote" aria-label="Note" placeholder="Note (optional), e.g. the big one" enterkeyhint="done" maxlength="120">
   <div class="qty-row">
     <div class="field-label">How many</div>
     <button type="button" class="qty-btn" id="editLess" aria-label="One fewer">−</button>
@@ -335,6 +372,11 @@
   <p id="noShops">Add the shops you use, then pick one at the top of the list to see just its items.</p>
   <div id="shopSettings"></div>
   <button class="link-btn" id="addShopBtn">+ Add a shop</button>
+  <p class="small-note">Add a budget to see how each shop went when you finish it.</p>
+  <hr>
+  <h2>Whose phone is this?</h2>
+  <p>Items you add show your first letter, so you know who put what on.</p>
+  <div class="shop-pick" id="whoPick"></div>
   <hr>
   <details class="join">
     <summary>Join a different list</summary>

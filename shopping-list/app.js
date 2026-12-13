@@ -73,7 +73,8 @@ async function firebaseStore(code) {
       // includeMetadataChanges: also hear when the saved copy has been confirmed by the server,
       // even if nothing changed (the one-off tidy-ups below wait for that).
       fs.onSnapshot(fs.query(itemsRef, fs.orderBy("createdAt")), { includeMetadataChanges: true }, (snap) => {
-        onItems(snap.docs.map((d) => ({ id: d.id, ...d.data() })), snap.metadata.fromCache);
+        // pending: not reached the server yet (no signal), shown as "not sent yet".
+        onItems(snap.docs.map((d) => ({ id: d.id, ...d.data(), pending: d.metadata.hasPendingWrites })), snap.metadata.fromCache);
       }, (err) => onStatus("Sync error: " + err.message));
     },
     // Maps inside `patch` (like shopOrder) are merged key by key; everything else is replaced.
@@ -85,7 +86,8 @@ async function firebaseStore(code) {
       if (metaPatch) batch.set(listRef, metaPatch, { merge: true });
       await batch.commit();
     },
-    setGot: (id, got) => fs.updateDoc(fs.doc(itemsRef, id), { got }),
+    // gotAt: when it went in the trolley. The order things are ticked is the walking order.
+    setGot: (id, got) => fs.updateDoc(fs.doc(itemsRef, id), { got, gotAt: got ? Date.now() : null }),
     async update(id, data, metaPatch) {
       const batch = fs.writeBatch(db);
       batch.update(fs.doc(itemsRef, id), data);
@@ -139,7 +141,7 @@ function localStore(code) {
       merge(metaPatch);
       save();
     },
-    setGot(id, got) { const it = state.items.find((i) => i.id === id); if (it) it.got = got; save(); },
+    setGot(id, got) { const it = state.items.find((i) => i.id === id); if (it) { it.got = got; it.gotAt = got ? Date.now() : null; } save(); },
     update(id, data, metaPatch) {
       Object.assign(state.items.find((i) => i.id === id) || {}, data);
       merge(metaPatch);
@@ -175,6 +177,12 @@ let shops = []; // shop names, e.g. ["Aldi", "Food Warehouse"]
 let shopOrder = {}; // item name -> remembered position, so re-added items go back to their spot
 let itemShop = {}; // item name -> the shop it was last bought at
 let barcodes = {}; // barcode -> the name you gave it, so a second scan needs no lookup
+let aisles = {}; // shop -> { item name -> place in the shop }, learnt from the order things get ticked
+let budgets = {}; // shop -> rough budget in £
+let people = { a: "Dean", b: "Beth" }; // names from the calendar settings
+const me = () => (["a", "b"].includes(storageGet("me")) ? storageGet("me") : null); // whose phone this is
+const walkKey = (shop) => shop || "_"; // "_" = items with no shop
+const walking = () => storageGet("walkOrder") !== "0"; // walking order on by default when viewing one shop
 let filter = storageGet("shopFilter") || ""; // shop this phone is showing ("" = all). Not shared.
 const shown = () => (shops.includes(filter) ? filter : ""); // ignores a filter for a shop that's gone
 let busy = false; // true while dragging, so a sync from the other phone doesn't interrupt it
@@ -297,12 +305,32 @@ function itemRow(item) {
     tag.textContent = shopOf(item);
     name.append(tag);
   }
+  // Who put it on the list (first letter), when we know.
+  if (item.by === "a" || item.by === "b") {
+    const who = document.createElement("span");
+    who.className = "who who-" + item.by;
+    who.textContent = (people[item.by] || "?")[0].toUpperCase();
+    who.title = "Added by " + people[item.by];
+    name.append(who);
+  }
+  if (item.pending) {
+    const p = document.createElement("span");
+    p.className = "pending";
+    p.textContent = "not sent yet";
+    name.append(p);
+  }
+  if (item.note) {
+    const n = document.createElement("small");
+    n.className = "note";
+    n.textContent = item.note;
+    name.append(n);
+  }
   const del = document.createElement("button");
   del.className = "del";
   del.textContent = "✕";
   del.setAttribute("aria-label", "Delete " + item.name);
   del.onclick = () => {
-    const { id, ...copy } = item;
+    const { id, pending, ...copy } = item;
     store.remove(id);
     toast(`Removed ${item.name}`, () => store.addMany([copy]));
   };
@@ -316,17 +344,98 @@ function itemRow(item) {
   return li;
 }
 
+// Walking order: in a shop's own view, items go in the order you usually pick them up
+// (learnt from the order they get ticked). Ones it hasn't learnt yet go at the bottom.
+const rankOf = (shop, item) => (aisles[walkKey(shop)] || {})[key(item.name)];
+const walkingActive = () => !!shown() && walking() && Object.keys(aisles[walkKey(shown())] || {}).length > 0;
+const byAisle = (shop) => (a, b) => {
+  const ra = rankOf(shop, a), rb = rankOf(shop, b);
+  if (ra != null && rb != null) return ra - rb || byOrder(a, b);
+  if (ra != null) return -1;
+  if (rb != null) return 1;
+  return byOrder(a, b);
+};
+
+// After a shop: learn each shop's walking order from the order its items were ticked.
+// Blends with what it knew, so one odd trip doesn't undo it.
+function learnAisles(got) {
+  const out = {};
+  for (const shop of new Set(got.map(shopOf))) {
+    const seq = got.filter((i) => shopOf(i) === shop && i.gotAt).sort((a, b) => a.gotAt - b.gotAt);
+    if (seq.length < 2) continue;
+    const old = aisles[walkKey(shop)] || {};
+    out[walkKey(shop)] = Object.fromEntries(seq.map((i, n) => {
+      const pos = (n / (seq.length - 1)) * 100;
+      const was = old[key(i.name)];
+      return [key(i.name), Math.round((was == null ? pos : (was + pos) / 2) * 100) / 100];
+    }));
+  }
+  return out;
+}
+
+// Things you buy most shops, from the last 12 past shops.
+function usualsList() {
+  const recent = pastShops.slice(0, 12);
+  const count = new Map(), names = new Map();
+  recent.forEach((p) => new Set((p.items || []).map(key)).forEach((k) => count.set(k, (count.get(k) || 0) + 1)));
+  recent.slice().reverse().forEach((p) => (p.items || []).forEach((n) => names.set(key(n), n)));
+  return [...count].filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 40).map(([k, c]) => ({ name: names.get(k), times: c }));
+}
+function openUsuals() {
+  const onList = new Set(items.filter((i) => !i.got).map((i) => key(i.name)));
+  const box = $("usualsList");
+  box.replaceChildren();
+  const checks = [];
+  for (const u of usualsList()) {
+    const label = document.createElement("label");
+    const already = onList.has(key(u.name));
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = u.name;
+    cb.disabled = already;
+    const text = document.createElement("span");
+    text.textContent = u.name;
+    const small = document.createElement("small");
+    small.textContent = already ? "on the list" : `${u.times} of the last ${Math.min(pastShops.length, 12)} shops`;
+    label.className = already ? "already" : "";
+    label.append(cb, text, small);
+    box.append(label);
+    if (!already) checks.push(cb);
+  }
+  const btn = $("usualsAdd");
+  const update = () => { const n = checks.filter((c) => c.checked).length; btn.disabled = !n; btn.textContent = n ? `Add ${n} to the list` : "Tick what you need"; };
+  checks.forEach((c) => (c.onchange = update));
+  update();
+  btn.onclick = () => {
+    const picked = checks.filter((c) => c.checked).map((c) => c.value);
+    $("usualsDialog").close();
+    if (!picked.length) return;
+    store.addMany(picked.map((name) => ({ name, shop: rememberedShop(name), ...byMe() })));
+    toast(`Added ${picked.length} usual${picked.length === 1 ? "" : "s"}`);
+  };
+  $("usualsDialog").showModal();
+}
+const byMe = () => (me() ? { by: me() } : {});
+
 function renderItems() {
   if (busy) return;
   const f = shown();
   const visible = items.filter((i) => !f || shopOf(i) === f).sort(byOrder);
+  const walk = walkingActive();
   const todo = visible.filter((i) => !i.got);
+  if (walk) todo.sort(byAisle(f));
   const got = visible.filter((i) => i.got);
   $("todoList").replaceChildren(...todo.map(itemRow));
   $("gotList").replaceChildren(...got.map(itemRow));
   $("emptyMsg").hidden = visible.length > 0;
-  $("todoHeader").hidden = todo.length === 0;
+  $("todoHeader").hidden = todo.length === 0 && !pastShops.length;
   $("todoCount").textContent = `To get${f ? ` at ${f}` : ""} (${todo.length})`;
+  // Walking order: only offered when viewing one shop that we've learnt an order for.
+  $("walkBtn").hidden = !(f && Object.keys(aisles[walkKey(f)] || {}).length);
+  $("walkBtn").textContent = walk ? "↕ Walking order: on" : "↕ Walking order: off";
+  $("walkBtn").setAttribute("aria-pressed", String(walk));
+  $("usualsBtn").hidden = !usualsList().length;
   $("emptyMsg").textContent = f ? `Nothing on the list for ${f}.` : "Nothing on the list yet.";
   $("addInput").placeholder = f ? `Add an item for ${f}` : "Add an item, e.g. Milk";
   // Finish shop covers everything ticked, whichever shop is showing.
@@ -367,7 +476,7 @@ function addItem(name, extra = {}, metaPatch, shop = defaultShop(name)) {
     return;
   }
   // New items go to the bottom, in the order they were added (no `order`, so createdAt sorts them).
-  store.addMany([{ name, shop, ...extra }], metaPatch);
+  store.addMany([{ name, shop, ...byMe(), ...extra }], metaPatch);
 }
 
 // ---------- Barcode scanning ----------
@@ -494,6 +603,7 @@ let editing = null;
 function openEdit(item) {
   editing = { id: item.id, shop: shopOf(item), qty: qtyOf(item) };
   $("editName").value = item.name;
+  $("editNote").value = item.note || "";
   $("editQty").textContent = editing.qty;
   renderEditShops();
   $("editShopRow").hidden = shops.length === 0;
@@ -516,7 +626,7 @@ function saveEdit() {
   $("editDialog").close();
   if (!item || !name) return;
   // Remember this item's place and shop under its (possibly new) name.
-  store.update(item.id, { name, shop: editing.shop, qty: editing.qty }, {
+  store.update(item.id, { name, shop: editing.shop, qty: editing.qty, note: $("editNote").value.trim().slice(0, 120) }, {
     shopOrder: { [key(name)]: orderOf(item) },
     itemShop: { [key(name)]: editing.shop },
   });
@@ -555,6 +665,16 @@ function startDrag(e, li) {
 
     const byId = (el) => el && items.find((i) => i.id === el.dataset.id);
     const item = byId(li), prev = byId(li.previousElementSibling), next = byId(li.nextElementSibling);
+    // In walking order, dragging moves it in the shop's walking order instead.
+    const shop = shown();
+    const rp = prev && rankOf(shop, prev), rn = next && rankOf(shop, next);
+    if (item && walkingActive() && (rp != null || rn != null)) {
+      const rank = rp != null && rn != null ? (rp + rn) / 2 : rp != null ? rp + 1 : rn - 1;
+      aisles = { ...aisles, [walkKey(shop)]: { ...(aisles[walkKey(shop)] || {}), [key(item.name)]: rank } };
+      store.setMeta({ aisles: { [walkKey(shop)]: { [key(item.name)]: rank } } });
+      renderItems();
+      return;
+    }
     let order;
     if (prev && next) order = (orderOf(prev) + orderOf(next)) / 2;
     else if (prev) order = orderOf(prev) + 1000;
@@ -586,9 +706,9 @@ function openPrices({ title, intro, button, groups, spend = [] }, onSave) {
     const text = document.createElement("span");
     text.className = "price-shop";
     text.textContent = groups.length === 1 && !shop ? "Total spent" : shopLabel(shop);
-    if (count) {
+    if (count || budgets[shop]) {
       const small = document.createElement("small");
-      small.textContent = `${count} item${count === 1 ? "" : "s"}`;
+      small.textContent = [count ? `${count} item${count === 1 ? "" : "s"}` : "", budgets[shop] ? `budget ${money(budgets[shop])}` : ""].filter(Boolean).join(" · ");
       text.append(small);
     }
     const wrap = document.createElement("span");
@@ -643,7 +763,13 @@ function finishShop() {
       shopOrder: Object.fromEntries(got.map((i) => [key(i.name), orderOf(i)])),
       // Only items with a shop: one bought with no shop set keeps the shop it was remembered at.
       itemShop: Object.fromEntries(got.filter(shopOf).map((i) => [key(i.name), shopOf(i)])),
+      aisles: learnAisles(got),
     });
+    const vsBudget = spend.filter((s) => budgets[s.shop]).map((s) => {
+      const diff = budgets[s.shop] - s.amount;
+      return `${s.shop}: ${diff >= 0 ? `${money(diff)} under budget ✓` : `${money(-diff)} over budget`}`;
+    });
+    if (vsBudget.length) toast(vsBudget.join(" · "));
   });
 }
 
@@ -766,7 +892,7 @@ function renderHistory() {
     add.onclick = () => {
       const names = checks.filter((c) => c.checked).map((c) => c.value);
       if (!names.length) return;
-      store.addMany(names.map((name) => ({ name, shop: rememberedShop(name) })));
+      store.addMany(names.map((name) => ({ name, shop: rememberedShop(name), ...byMe() })));
       $("history").close();
     };
     if (!checks.length) add.disabled = true;
@@ -788,6 +914,20 @@ function renderShopSettings() {
     row.className = "shop-setting";
     const name = document.createElement("span");
     name.textContent = s;
+    // Rough budget for this shop (optional), checked when you finish a shop.
+    const budget = document.createElement("label");
+    budget.className = "money-input budget";
+    const bIn = document.createElement("input");
+    bIn.inputMode = "decimal";
+    bIn.placeholder = "budget";
+    bIn.setAttribute("aria-label", `Budget for ${s}`);
+    if (budgets[s]) bIn.value = budgets[s].toFixed(2);
+    bIn.onchange = () => {
+      const v = parseMoney(bIn.value);
+      if (bIn.value.trim() && v === null) { bIn.value = budgets[s] ? budgets[s].toFixed(2) : ""; return alert("Use numbers like 60 or 45.50"); }
+      store.setMeta({ budgets: { [s]: v || 0 } });
+    };
+    budget.append("£", bIn);
     const del = document.createElement("button");
     del.className = "link-btn danger";
     del.textContent = "Remove";
@@ -795,9 +935,22 @@ function renderShopSettings() {
       if (!confirm(`Remove ${s}? Items for ${s} will stay on the list without a shop.`)) return;
       store.setMeta({ shops: shops.filter((x) => x !== s) });
     };
-    row.append(name, del);
+    row.append(name, budget, del);
     box.append(row);
   }
+  renderWhoPick();
+}
+
+// Whose phone this is, so items show who added them. Kept on this phone only.
+function renderWhoPick() {
+  const box = $("whoPick");
+  box.replaceChildren(...[["a", people.a], ["b", people.b], ["", "Don't say"]].map(([v, label]) => {
+    const b = document.createElement("button");
+    b.className = "shop-chip" + ((me() || "") === v ? " active" : "");
+    b.textContent = label;
+    b.onclick = () => { storageSet("me", v); renderWhoPick(); };
+    return b;
+  }));
 }
 
 // ---------- Wiring ----------
@@ -848,6 +1001,9 @@ function wireUp() {
   $("addShop").onchange = () => { pickTouched = true; };
 
   $("finishShop").onclick = finishShop;
+  $("walkBtn").onclick = () => { storageSet("walkOrder", walking() ? "0" : "1"); renderItems(); };
+  $("usualsBtn").onclick = openUsuals;
+  $("usualsClose").onclick = () => $("usualsDialog").close();
   $("priceSave").onclick = () => priceSave?.();
   $("priceCancel").onclick = () => $("priceDialog").close();
   $("priceFields").onkeydown = (e) => { if (e.key === "Enter") priceSave?.(); };
@@ -942,6 +1098,9 @@ async function start() {
       shopOrder = meta.shopOrder || {};
       itemShop = meta.itemShop || {};
       barcodes = meta.barcodes || {};
+      aisles = meta.aisles && typeof meta.aisles === "object" ? meta.aisles : {};
+      budgets = meta.budgets && typeof meta.budgets === "object" ? meta.budgets : {};
+      if (meta.calendarNames) people = { a: meta.calendarNames.a || "Dean", b: meta.calendarNames.b || "Beth" };
       renderDate(meta.lookFor);
       renderShopBar();
       renderAddShop();
