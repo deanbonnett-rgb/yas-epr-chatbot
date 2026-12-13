@@ -72,6 +72,31 @@
   .meal-quick::-webkit-scrollbar { display: none; }
   .meal-quick .shop-chip { flex: none; }
   .ev-note { display: block; }
+  .wx-now { display: flex; align-items: center; gap: 10px; }
+  .wx-icon { font-size: 34px; line-height: 1; }
+  .wx-temp { font-size: 30px; font-weight: 700; }
+  .wx-text { color: var(--muted); font-size: 15px; }
+  .wx-days { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .wx-day { background: var(--bg); border-radius: 10px; padding: 8px 10px; font-size: 14px; }
+  .wx-day b { display: block; }
+  .wx-day small { color: var(--muted); }
+  .job-add { display: flex; gap: 8px; }
+  .job-add .text-input { flex: 1; min-width: 0; }
+  .job-add .btn { flex: none; padding: 0 16px; }
+  .jobs { list-style: none; margin: 0; padding: 0; border: 0; background: none; border-radius: 0; }
+  .jobs:empty { display: none; }
+  .jobs li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .jobs li:first-child { border-top: 0; }
+  .jobs .tick { width: 24px; height: 24px; flex: none; border-radius: 50%; border: 2px solid var(--muted); background: none; color: var(--on-accent); font-size: 13px; padding: 0; display: grid; place-items: center; }
+  .jobs li.done .tick { background: var(--accent); border-color: var(--accent); }
+  .jobs li.done .job-text { text-decoration: line-through; color: var(--muted); }
+  .jobs .job-text { flex: 1; }
+  .jobs .job-text small { color: var(--muted); font-size: 12px; margin-left: 6px; }
+  .jobs .x { background: none; color: var(--muted); font-size: 18px; padding: 2px 6px; }
+  .timers { list-style: none; margin: 0 0 12px; padding: 0; }
+  .timers li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+  .timers li span { flex: 1; }
+  .timers li.off span { color: var(--muted); }
   #evSkipOne { margin: -6px 0 12px; padding-left: 0; }
   .meal-actions { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -4px 0 8px; }
   .meal-actions:not(:has(button:not([hidden]))) { display: none; }
@@ -256,10 +281,28 @@
     <button data-go="meals" id="glanceMeal" hidden></button>
   </div>
 
+  <div class="panel weather" id="weatherPanel">
+    <div class="panel-head"><h3>Weather</h3><button class="link-btn" id="weatherPlaceBtn">Set place</button></div>
+    <div id="weatherBody" hidden>
+      <div class="wx-now"><span class="wx-icon" id="wxIcon"></span><span class="wx-temp" id="wxTemp"></span><span class="wx-text" id="wxText"></span></div>
+      <div class="wx-days" id="wxDays"></div>
+    </div>
+    <p id="weatherMsg">Tap Set place to see the weather here.</p>
+  </div>
+
   <div class="panel">
     <div class="panel-head"><h3>Today</h3><small id="todayDate"></small></div>
     <ul class="today-list" id="todayList"></ul>
     <p id="todayEmpty">Loading the calendar…</p>
+  </div>
+
+  <div class="panel" id="jobsPanel">
+    <div class="panel-head"><h3>Jobs</h3><button class="link-btn" id="jobsClear" hidden>Clear done</button></div>
+    <form class="job-add" id="jobForm" autocomplete="off">
+      <input class="text-input" id="jobInput" placeholder="e.g. Book the MOT" enterkeyhint="done" maxlength="120">
+      <button class="btn" type="submit">Add</button>
+    </form>
+    <ul class="jobs" id="jobList"></ul>
   </div>
 
   <div class="panel" id="lightsPanel">
@@ -275,7 +318,7 @@
     <div class="lights-body" id="lightsBody" hidden>
       <div class="row"><button class="btn" id="allOn">All on</button><button class="btn secondary" id="allOff">All off</button></div>
       <ul class="lights" id="lightList"></ul>
-      <div class="lights-meta"><span id="lightsChecked"></span><span><button class="link-btn" id="lightsChoose">Choose lights</button> <button class="link-btn" id="lightsRefresh">Refresh</button></span></div>
+      <div class="lights-meta"><span id="lightsChecked"></span><span><button class="link-btn" id="lightsTimers">⏰ Timers</button> <button class="link-btn" id="lightsChoose">Choose lights</button> <button class="link-btn" id="lightsRefresh">Refresh</button></span></div>
       <div class="adjust disabled" id="adjust">
         <div class="adjust-label" id="adjustLabel">Tap a light's name to change its colour or brightness</div>
         <div class="swatches" id="swatches">
@@ -372,6 +415,38 @@
   <button data-tab="meals"><span>🍽</span>Meals</button>
   <button data-tab="cal"><span>▦</span>Calendar</button>
 </nav>
+
+<dialog id="timerDialog">
+  <h2>Light timers</h2>
+  <p class="field-hint">They run from a device that has the lights connected and this dashboard open, like a wall tablet.</p>
+  <ul class="timers" id="timerList"></ul>
+  <form id="timerForm" autocomplete="off">
+    <div class="field-label">Turn the lights</div>
+    <div class="shop-pick" id="timerPower"></div>
+    <div class="field-label">At</div>
+    <div class="row2"><input type="time" id="timerTime" value="23:00"><label class="check-row" style="margin:0"><input type="checkbox" id="timerSunset"> At sunset</label></div>
+    <div class="field-label">On</div>
+    <div class="shop-pick" id="timerDays"></div>
+    <p class="field-error" id="timerError" hidden></p>
+    <div class="row">
+      <button type="button" class="btn secondary" id="timerClose">Close</button>
+      <button type="submit" class="btn">Add timer</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="placeDialog">
+  <h2>Weather place</h2>
+  <p class="field-hint">Shared with everyone on the list. Only the town is saved.</p>
+  <form id="placeForm" autocomplete="off">
+    <input class="text-input" id="placeInput" placeholder="Town, e.g. Leeds" enterkeyhint="search">
+    <p class="field-error" id="placeError" hidden></p>
+    <div class="row">
+      <button type="button" class="btn secondary" id="placeCancel">Cancel</button>
+      <button type="submit" class="btn">Save</button>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="mealDialog">
   <h2 id="mealHeading">Meal</h2>
@@ -564,6 +639,8 @@ function tick() {
   $("clockTime").textContent = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   $("clockDate").textContent = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
   if (lastDay !== todayISO()) { lastDay = todayISO(); renderCal(); renderMeals(); moveRepeatsOn(); }
+  runTimers();
+  if (now.getMinutes() % 30 === 0 && now.getSeconds() < 10) loadWeather();
 }
 
 // ---------- Keep the screen on (wall tablet) ----------
@@ -957,6 +1034,11 @@ async function connectFirebase() {
       teams = Array.isArray(m.footballTeams) ? m.footballTeams.filter((t) => t && /^\d+$/.test(String(t.id))) : [];
       meals = m.meals && typeof m.meals === "object" ? m.meals : {};
       recipes = m.recipes && typeof m.recipes === "object" ? m.recipes : {};
+      jobs = m.jobs && typeof m.jobs === "object" ? m.jobs : {};
+      lightTimers = m.lightTimers && typeof m.lightTimers === "object" ? m.lightTimers : {};
+      const place = m.weatherPlace && Number.isFinite(m.weatherPlace.lat) ? m.weatherPlace : null;
+      if (JSON.stringify(place) !== JSON.stringify(weatherPlace)) { weatherPlace = place; loadWeather(); }
+      renderJobs(); renderTimers();
       listShops = Array.isArray(m.shops) ? m.shops : [];
       itemShopMap = m.itemShop && typeof m.itemShop === "object" ? m.itemShop : {};
       mealsLoaded = true;
@@ -1683,12 +1765,169 @@ $("mealPrev").onclick = () => { mealWeek = addDays(mealWeek, -7); renderMeals();
 $("mealNext").onclick = () => { mealWeek = addDays(mealWeek, 7); renderMeals(); };
 $("mealThisWeek").onclick = () => { mealWeek = mondayOf(todayISO()); renderMeals(); };
 
+// ---------- Weather (Open-Meteo: free, no account) ----------
+let weatherPlace = null; // { name, lat, lon } shared on the list
+let weather = null; // last forecast
+const WX = [[[0], "☀️", "Clear"], [[1], "🌤", "Mostly clear"], [[2], "⛅", "Partly cloudy"], [[3], "☁️", "Cloudy"], [[45, 48], "🌫", "Fog"],
+  [[51, 53, 55, 56, 57], "🌦", "Drizzle"], [[61, 63, 65, 66, 67], "🌧", "Rain"], [[71, 73, 75, 77], "🌨", "Snow"], [[80, 81, 82], "🌦", "Showers"],
+  [[85, 86], "🌨", "Snow showers"], [[95, 96, 99], "⛈", "Thunder"]];
+const wxOf = (code, day = true) => { const w = WX.find(([c]) => c.includes(code)) || [[], "🌡", ""]; return [code <= 1 && !day ? "🌙" : w[1], w[2]]; };
+function renderWeather() {
+  $("weatherPlaceBtn").textContent = weatherPlace ? weatherPlace.name : "Set place";
+  if (!weatherPlace) { $("weatherBody").hidden = true; $("weatherMsg").hidden = false; $("weatherMsg").textContent = "Tap Set place to see the weather here."; return; }
+  if (!weather?.daily) { $("weatherBody").hidden = true; $("weatherMsg").hidden = false; $("weatherMsg").textContent = weather === false ? "Couldn't get the weather just now." : "Getting the weather…"; return; }
+  const c = weather.current || {}, d = weather.daily;
+  const [icon, text] = wxOf(c.weather_code, c.is_day !== 0);
+  $("wxIcon").textContent = icon;
+  $("wxTemp").textContent = Math.round(c.temperature_2m) + "°";
+  $("wxText").textContent = text;
+  $("wxDays").replaceChildren(...[0, 1].map((i) => {
+    const box = el("div", "wx-day");
+    const [ic, tx] = wxOf(d.weather_code[i]);
+    box.append(el("b", null, `${i ? "Tomorrow" : "Today"} ${ic}`), el("span", null, `${Math.round(d.temperature_2m_max[i])}° / ${Math.round(d.temperature_2m_min[i])}°`));
+    box.append(el("small", null, ` · ${tx}${d.precipitation_probability_max?.[i] != null ? ` · rain ${d.precipitation_probability_max[i]}%` : ""}`));
+    return box;
+  }));
+  $("weatherBody").hidden = false;
+  $("weatherMsg").hidden = true;
+}
+async function loadWeather(force) {
+  if (!weatherPlace) return renderWeather();
+  const k = `${weatherPlace.lat},${weatherPlace.lon}`;
+  let cache = null;
+  try { cache = JSON.parse(storageGet("wxCache") || "null"); } catch {}
+  if (cache?.k === k && cache.data) { weather = cache.data; renderWeather(); if (!force && Date.now() - cache.at < 30 * 60 * 1000) return; }
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${weatherPlace.lat}&longitude=${weatherPlace.lon}&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunset&timezone=auto&forecast_days=2`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    if (!res.ok) throw new Error(res.status);
+    weather = await res.json();
+    storageSet("wxCache", JSON.stringify({ k, at: Date.now(), data: weather }));
+  } catch { if (!weather) weather = false; }
+  renderWeather();
+}
+$("weatherPlaceBtn").onclick = () => { $("placeInput").value = weatherPlace?.name || ""; $("placeError").hidden = true; $("placeDialog").showModal(); };
+$("placeCancel").onclick = () => $("placeDialog").close();
+$("placeForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const q = $("placeInput").value.trim();
+  if (!q || !listRef) return;
+  $("placeError").hidden = true;
+  try {
+    const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=1&language=en&format=json`, { signal: AbortSignal.timeout(10000) });
+    const hit = (await res.json()).results?.[0];
+    if (!hit) throw new Error("none");
+    const place = { name: hit.name, lat: Math.round(hit.latitude * 100) / 100, lon: Math.round(hit.longitude * 100) / 100 };
+    $("placeDialog").close();
+    weatherPlace = place;
+    loadWeather(true);
+    await save(() => fsApi.setDoc(listRef, { weatherPlace: place }, { merge: true }));
+  } catch (err) {
+    $("placeError").textContent = err?.message === "none" ? `Couldn't find "${q}". Try a bigger town nearby.` : "Couldn't look that up – check your connection.";
+    $("placeError").hidden = false;
+  }
+};
+
+// ---------- Jobs (a shared to-do list, separate from shopping) ----------
+let jobs = {};
+function renderJobs() {
+  const all = Object.entries(jobs).map(([id, j]) => ({ id, ...j })).filter((j) => typeof j.text === "string");
+  const open = all.filter((j) => !j.done).sort((a, b) => (a.at || 0) - (b.at || 0));
+  const done = all.filter((j) => j.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
+  $("jobList").replaceChildren(...[...open, ...done].map((j) => {
+    const li = el("li", j.done ? "done" : "");
+    const t = el("button", "tick", j.done ? "✓" : "");
+    t.setAttribute("aria-label", (j.done ? "Not done: " : "Done: ") + j.text);
+    t.onclick = () => save(() => fsApi.updateDoc(listRef, new fsApi.FieldPath("jobs", j.id, "done"), !j.done, new fsApi.FieldPath("jobs", j.id, "doneAt"), j.done ? null : Date.now()));
+    const text = el("span", "job-text", j.text);
+    if (j.by === "a" || j.by === "b") text.append(el("small", null, names[j.by]));
+    const x = el("button", "x", "✕");
+    x.setAttribute("aria-label", "Delete " + j.text);
+    x.onclick = () => save(() => fsApi.updateDoc(listRef, new fsApi.FieldPath("jobs", j.id), fsApi.deleteField()));
+    li.append(t, text, x);
+    return li;
+  }));
+  $("jobsClear").hidden = !done.length;
+  $("jobForm").hidden = !listRef;
+}
+$("jobForm").onsubmit = (e) => {
+  e.preventDefault();
+  const text = $("jobInput").value.trim();
+  if (!text || !listRef) return;
+  $("jobInput").value = "";
+  const by = ["a", "b"].includes(storageGet("me")) ? storageGet("me") : null;
+  save(() => fsApi.setDoc(listRef, { jobs: { [newId()]: { text, done: false, by, at: Date.now() } } }, { merge: true }));
+};
+$("jobsClear").onclick = () => {
+  const done = Object.entries(jobs).filter(([, j]) => j.done).map(([id]) => id);
+  if (done.length) save(() => fsApi.updateDoc(listRef, ...done.flatMap((id) => [new fsApi.FieldPath("jobs", id), fsApi.deleteField()])));
+};
+
+// ---------- Light timers ----------
+// Shared on the list; run by whichever device has the lights connected and this page open.
+let lightTimers = {};
+const TIMER_DAYS = [["all", "Every day"], ["weekdays", "Weekdays"], ["weekends", "Weekends"]];
+let timerDraft = { power: "off", days: "all" };
+const timerTimeToday = (t) => {
+  if (!t.sunset) return t.time;
+  const s = weather?.daily?.sunset?.[0]; // e.g. "2026-12-13T15:52"
+  return typeof s === "string" && s.slice(0, 10) === todayISO() ? s.slice(11, 16) : null;
+};
+const timerText = (t) => `${t.power === "on" ? "On" : "Off"} at ${t.sunset ? "sunset" : t.time} · ${(TIMER_DAYS.find(([v]) => v === t.days) || TIMER_DAYS[0])[1].toLowerCase()}`;
+function renderTimers() {
+  const list = Object.entries(lightTimers).map(([id, t]) => ({ id, ...t })).sort((a, b) => (a.sunset ? "99" : a.time || "").localeCompare(b.sunset ? "99" : b.time || ""));
+  $("timerList").replaceChildren(...list.map((t) => {
+    const li = el("li");
+    li.append(el("span", null, timerText(t)));
+    const x = el("button", "link-btn danger", "Remove");
+    x.onclick = () => save(() => fsApi.updateDoc(listRef, new fsApi.FieldPath("lightTimers", t.id), fsApi.deleteField()));
+    li.append(x);
+    return li;
+  }));
+  pickRow($("timerPower"), [["on", "On"], ["off", "Off"]], timerDraft.power, (v) => { timerDraft.power = v; renderTimers(); });
+  pickRow($("timerDays"), TIMER_DAYS, timerDraft.days, (v) => { timerDraft.days = v; renderTimers(); });
+  $("lightsTimers").textContent = list.length ? `⏰ Timers (${list.length})` : "⏰ Timers";
+}
+$("lightsTimers").onclick = () => { renderTimers(); $("timerError").hidden = true; $("timerDialog").showModal(); };
+$("timerClose").onclick = () => $("timerDialog").close();
+$("timerSunset").onchange = () => { $("timerTime").disabled = $("timerSunset").checked; };
+$("timerForm").onsubmit = (e) => {
+  e.preventDefault();
+  const sunset = $("timerSunset").checked, time = $("timerTime").value;
+  const problem = !sunset && !time ? "Pick a time." : sunset && !weatherPlace ? "Set the weather place on Home first, so it knows when sunset is." : null;
+  $("timerError").textContent = problem || ""; $("timerError").hidden = !problem;
+  if (problem || !listRef) return;
+  save(() => fsApi.setDoc(listRef, { lightTimers: { [newId()]: { power: timerDraft.power, time: sunset ? "" : time, sunset, days: timerDraft.days } } }, { merge: true }));
+};
+// Checked every 10 seconds (from tick). Fires within 5 minutes of the time, once a day per device.
+function runTimers() {
+  if (!apiBase() || !lights.length) return;
+  const now = new Date(), today = todayISO(), dow = now.getDay();
+  const hm = now.getHours() * 60 + now.getMinutes();
+  let ran = {};
+  try { ran = JSON.parse(storageGet("timersRan") || "{}"); } catch {}
+  for (const [id, t] of Object.entries(lightTimers)) {
+    if (t.days === "weekdays" && (dow === 0 || dow === 6)) continue;
+    if (t.days === "weekends" && dow > 0 && dow < 6) continue;
+    const at = timerTimeToday(t);
+    if (!at || ran[id] === today) continue;
+    const [h, m] = at.split(":").map(Number);
+    const diff = hm - (h * 60 + m);
+    if (diff < 0 || diff >= 5) continue;
+    ran[id] = today;
+    storageSet("timersRan", JSON.stringify(ran));
+    change(visible().filter((l) => l.online !== false), { power: t.power === "on" ? "on" : "off" });
+  }
+}
+
 // ---------- Start ----------
+renderWeather();
+renderJobs();
 tick();
 setInterval(tick, 10000);
 connectFirebase();
 startLights();
 </script>
-<script type="module" src="../update.js?v=26"></script>
+<script type="module" src="../update.js?v=27"></script>
 </body>
 </html>

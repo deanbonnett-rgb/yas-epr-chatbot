@@ -1,8 +1,8 @@
-import { firebaseConfig } from "./firebase-config.js?v=26";
+import { firebaseConfig } from "./firebase-config.js?v=27";
 
 // Bump this (and the ?v= in index.html and sw.js) with each update so phones never
 // mix an old app.js with a new index.html.
-const VERSION = 26;
+const VERSION = 27;
 
 const $ = (id) => document.getElementById(id);
 const FIREBASE = "https://www.gstatic.com/firebasejs/10.12.2";
@@ -166,6 +166,7 @@ function localStore(code) {
 
 // ---------- State ----------
 
+const wantAdd = location.hash === "#add"; // home-screen shortcut "Add an item"
 const code = resolveListCode();
 const shareUrl = `${location.origin}${location.pathname}#list=${code}`;
 const MAX_HISTORY = 60; // about a year of weekly shops, for spending totals
@@ -1087,6 +1088,7 @@ async function start() {
     store = localStore(code);
   }
   wireUp();
+  if (wantAdd) $("addInput").focus();
   store.subscribe(
     (meta, fromCache) => {
       mealsMeta = meta.meals || {};

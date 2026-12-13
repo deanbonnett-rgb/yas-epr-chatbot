@@ -1,7 +1,7 @@
 // "Check for updates" buttons (class="update-btn") on the list and the dashboard.
 // The pages always load the newest files when opened, so this just asks GitHub for the
 // current version number and reloads if it's newer than what's on screen.
-const BUILT = 26; // keep in step with version.json
+const BUILT = 27; // keep in step with version.json
 const VERSION_URL = new URL("version.json", import.meta.url);
 
 async function check(btn) {
