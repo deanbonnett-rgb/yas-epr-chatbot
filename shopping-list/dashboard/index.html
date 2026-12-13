@@ -391,7 +391,7 @@
     <label class="field-label" for="evName">What</label>
     <input id="evName" placeholder="e.g. Dentist, Bin day, Mum's birthday" enterkeyhint="done">
     <div class="row2">
-      <div><label class="field-label" for="evDate">Day</label><input type="date" id="evDate"></div>
+      <div><label class="field-label" for="evDate" id="evDateLabel">Day</label><input type="date" id="evDate"></div>
       <div id="evEndWrap"><label class="field-label" for="evEnd">Until (optional)</label><input type="date" id="evEnd"></div>
     </div>
     <label class="field-label" for="evTime">Time (optional)</label>
@@ -537,7 +537,7 @@ function tick() {
   const now = new Date();
   $("clockTime").textContent = now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   $("clockDate").textContent = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
-  if (lastDay !== todayISO()) { lastDay = todayISO(); renderCal(); renderMeals(); }
+  if (lastDay !== todayISO()) { lastDay = todayISO(); renderCal(); renderMeals(); moveRepeatsOn(); }
 }
 
 // ---------- Keep the screen on (wall tablet) ----------
@@ -581,7 +581,29 @@ let selected = todayISO();
 const WHO = ["a", "b", "both", "bday"];
 const ALL_WHO = [...WHO, "football"];
 let teams = []; // [{ id, name }] shared on the list record
-const REPEAT = [["none", "Doesn't repeat"], ["weekly", "Every week"], ["yearly", "Every year"]];
+const REPEAT = [["none", "Doesn't repeat"], ["weekly", "Every week"], ["2w", "Every 2 weeks"], ["3w", "Every 3 weeks"], ["4w", "Every 4 weeks"], ["1m", "Every month"], ["yearly", "Every year"]];
+// Every 2/3/4 weeks and every month are saved as `every` with the first day in `start`. Their
+// `date` is always the next time it happens (moved on by the app after each one), so the home
+// connector sees an ordinary one-off event on that day and sends its reminder as usual.
+const EVERY = ["2w", "3w", "4w", "1m"];
+const everyLabel = { "2w": "every 2 weeks", "3w": "every 3 weeks", "4w": "every 4 weeks", "1m": "every month" };
+const repeatOf = (ev) => (EVERY.includes(ev.every) ? ev.every : ev.repeat === "weekly" || ev.repeat === "yearly" ? ev.repeat : "none");
+const startOf = (ev) => (EVERY.includes(ev.every) && typeof ev.start === "string" && ev.start ? ev.start : ev.date);
+function everyHits(every, start, day) {
+  if (day < start) return false;
+  if (every === "1m") {
+    const s = parse(start), d = parse(day);
+    const last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); // e.g. the 31st falls on the 30th in shorter months
+    return d.getDate() === Math.min(s.getDate(), last);
+  }
+  return Math.round((parse(day) - parse(start)) / 864e5) % (7 * Number(every[0])) === 0;
+}
+// The first day on or after `from` that it happens.
+function nextHit(every, start, from) {
+  let day = start > from ? start : from;
+  for (let i = 0; i < 400; i++, day = addDays(day, 1)) if (everyHits(every, start, day)) return day;
+  return start;
+}
 const REMIND = [["none", "None"], ["at", "On the day"], ["1h", "1 hour before"], ["1d", "Day before"], ["2d", "2 days before"], ["1w", "A week before"]];
 const remindLabel = (r) => (REMIND.find(([v]) => v === r) || [])[1];
 const whoName = (w) => (w === "football" ? "Football" : w === "bday" ? "Birthday" : w === "both" ? "Both" : names[w] || (w === "a" ? "Dean" : "Beth"));
@@ -589,14 +611,25 @@ const whoOf = (ev) => (ALL_WHO.includes(ev.who) ? ev.who : "both");
 const icon = (ev) => (whoOf(ev) === "bday" ? "🎂 " : whoOf(ev) === "football" && !/^\s*⚽/.test(ev.title || "") ? "⚽ " : "");
 const newId = () => (crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : Date.now().toString(36) + Math.random().toString(36).slice(2));
 
+// Once one has been, move its `date` on to the next time, so its reminder is sent for that too.
+// Every device does the same sum, so two doing it at once write the same thing.
+function moveRepeatsOn() {
+  if (!fsApi || !listRef) return;
+  const today = todayISO();
+  const moves = events.filter((ev) => EVERY.includes(ev.every)).map((ev) => [ev.id, nextHit(ev.every, startOf(ev), today)]).filter(([id, d]) => d !== events.find((e) => e.id === id).date);
+  if (!moves.length) return;
+  fsApi.updateDoc(listRef, ...moves.flatMap(([id, d]) => [new fsApi.FieldPath("events", id, "date"), d])).catch(() => {});
+}
+
 function occursOn(ev, day) {
+  if (EVERY.includes(ev.every)) return everyHits(ev.every, startOf(ev), day);
   if (!ev.date || day < ev.date) return false;
   if (ev.repeat === "weekly") return Math.round((parse(day) - parse(ev.date)) / 864e5) % 7 === 0;
   if (ev.repeat === "yearly") return day.slice(5) === ev.date.slice(5);
   return day <= endOf(ev);
 }
 // Last day of a one-off event (the start day unless it has a later "until" date).
-const endOf = (ev) => (ev.repeat !== "weekly" && ev.repeat !== "yearly" && typeof ev.endDate === "string" && ev.endDate > ev.date ? ev.endDate : ev.date);
+const endOf = (ev) => (repeatOf(ev) === "none" && typeof ev.endDate === "string" && ev.endDate > ev.date ? ev.endDate : ev.date);
 const isSpan = (ev) => endOf(ev) !== ev.date;
 const rangeText = (ev) => shortDate(ev.date) + " – " + shortDate(endOf(ev));
 const eventsOn = (day) => events.filter((e) => occursOn(e, day)).sort((a, b) => (a.time || "").localeCompare(b.time || "") || a.title.localeCompare(b.title));
@@ -643,6 +676,7 @@ function eventRow(ev, day, withDate) {
   else if (withDate) bits.unshift(timeText(ev));
   if (ev.repeat === "weekly") bits.push("every week");
   if (ev.repeat === "yearly") bits.push("every year");
+  if (EVERY.includes(ev.every)) bits.push(everyLabel[ev.every]);
   if (ev.remind && ev.remind !== "none") bits.push("🔔 " + remindLabel(ev.remind).toLowerCase());
   what.append(el("small", null, bits.join(" · ")));
   li.append(what);
@@ -712,15 +746,16 @@ function renderPickers() {
   pickRow($("evRemind"), REMIND, editing.remind, (v) => { editing.remind = v; renderPickers(); });
   // "Until" is for one-off stretches like annual leave; repeating events are single days.
   $("evEndWrap").style.visibility = editing.repeat === "none" ? "visible" : "hidden";
+  $("evDateLabel").textContent = editing.repeat === "none" ? "Day" : "First day";
 }
 function openEvent(ev) {
   if (!listRef) { setTab("list"); return; }
-  editing = ev ? { id: ev.id, who: whoOf(ev), repeat: ev.repeat || "none", remind: ev.remind || "none" }
+  editing = ev ? { id: ev.id, who: whoOf(ev), repeat: repeatOf(ev), remind: ev.remind || "none" }
     : { id: null, who: storageGet("lastWho") || "both", repeat: "none", remind: storageGet("lastRemind") || "1d" };
   if (!WHO.includes(editing.who)) editing.who = "both";
   $("evHeading").textContent = ev ? "Edit event" : "Add to calendar";
   $("evName").value = ev?.title || "";
-  $("evDate").value = ev?.date || selected;
+  $("evDate").value = ev ? startOf(ev) : selected;
   $("evTime").value = ev?.time || "";
   $("evEnd").value = ev && isSpan(ev) ? endOf(ev) : "";
   $("evError").hidden = true;
@@ -744,7 +779,10 @@ $("evForm").onsubmit = async (e) => {
   if (problem) return;
   const id = editing.id || newId();
   storageSet("lastRemind", editing.remind);
-  const data = { remind: editing.remind, title, date, endDate: end && end > date ? end : "", time: $("evTime").value || "", who: editing.who, repeat: editing.repeat, createdAt: events.find((x) => x.id === id)?.createdAt || Date.now() };
+  const custom = EVERY.includes(editing.repeat);
+  const data = { remind: editing.remind, title, date, endDate: end && end > date ? end : "", time: $("evTime").value || "", who: editing.who, repeat: custom ? "none" : editing.repeat, createdAt: events.find((x) => x.id === id)?.createdAt || Date.now() };
+  if (custom) Object.assign(data, { every: editing.repeat, start: date, date: nextHit(editing.repeat, date, todayISO()) });
+  else Object.assign(data, { every: fsApi.deleteField(), start: fsApi.deleteField() });
   if (editing.who !== "bday") storageSet("lastWho", editing.who);
   $("eventDialog").close();
   await save(() => fsApi.setDoc(listRef, { events: { [id]: data } }, { merge: true }));
@@ -820,6 +858,7 @@ async function connectFirebase() {
       const m = snap.data() || {};
       const map = m.events && typeof m.events === "object" ? m.events : {};
       events = Object.entries(map).map(([id, v]) => ({ id, ...v })).filter((e) => typeof e.title === "string" && typeof e.date === "string");
+      if (!snap.metadata.fromCache) moveRepeatsOn();
       if (m.calendarNames) names = { a: m.calendarNames.a || "Dean", b: m.calendarNames.b || "Beth" };
       if (m.calendarColours && typeof m.calendarColours === "object") { colours = m.calendarColours; applyColours(); }
       if ("lightsShown" in m) { shownIds = Array.isArray(m.lightsShown) ? m.lightsShown : null; if (lights.length && !choosing) renderLights(); }
@@ -1466,6 +1505,6 @@ setInterval(tick, 10000);
 connectFirebase();
 startLights();
 </script>
-<script type="module" src="../update.js?v=25"></script>
+<script type="module" src="../update.js?v=26"></script>
 </body>
 </html>
