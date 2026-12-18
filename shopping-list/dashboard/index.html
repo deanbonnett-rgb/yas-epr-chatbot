@@ -421,7 +421,9 @@
   <p class="field-hint">They run from a device that has the lights connected and this dashboard open, like a wall tablet.</p>
   <ul class="timers" id="timerList"></ul>
   <form id="timerForm" autocomplete="off">
-    <div class="field-label">Turn the lights</div>
+    <div class="field-label">Which lights</div>
+    <div class="shop-pick" id="timerLights"></div>
+    <div class="field-label">Turn them</div>
     <div class="shop-pick" id="timerPower"></div>
     <div class="field-label">At</div>
     <div class="row2"><input type="time" id="timerTime" value="23:00"><label class="check-row" style="margin:0"><input type="checkbox" id="timerSunset"> At sunset</label></div>
@@ -1876,13 +1878,18 @@ $("jobsClear").onclick = () => {
 // Shared on the list; run by whichever device has the lights connected and this page open.
 let lightTimers = {};
 const TIMER_DAYS = [["all", "Every day"], ["weekdays", "Weekdays"], ["weekends", "Weekends"]];
-let timerDraft = { power: "off", days: "all" };
+let timerDraft = { power: "off", days: "all", lights: [] }; // lights: [] = all of them
 const timerTimeToday = (t) => {
   if (!t.sunset) return t.time;
   const s = weather?.daily?.sunset?.[0]; // e.g. "2026-12-13T15:52"
   return typeof s === "string" && s.slice(0, 10) === todayISO() ? s.slice(11, 16) : null;
 };
-const timerText = (t) => `${t.power === "on" ? "On" : "Off"} at ${t.sunset ? "sunset" : t.time} · ${(TIMER_DAYS.find(([v]) => v === t.days) || TIMER_DAYS[0])[1].toLowerCase()}`;
+// Which lights a timer switches: the ones it names (if they're still there), else all shown on the panel.
+const timerLights = (t) => (Array.isArray(t.lights) && t.lights.length ? lights.filter((l) => t.lights.includes(l.id)) : visible());
+const timerWhich = (t) => (Array.isArray(t.lights) && t.lights.length
+  ? (Array.isArray(t.names) && t.names.length ? t.names : t.lights.map((id) => lights.find((l) => l.id === id)?.name || "a light")).join(", ")
+  : "All lights");
+const timerText = (t) => `${timerWhich(t)} ${t.power === "on" ? "on" : "off"} at ${t.sunset ? "sunset" : t.time} · ${(TIMER_DAYS.find(([v]) => v === t.days) || TIMER_DAYS[0])[1].toLowerCase()}`;
 function renderTimers() {
   const list = Object.entries(lightTimers).map(([id, t]) => ({ id, ...t })).sort((a, b) => (a.sunset ? "99" : a.time || "").localeCompare(b.sunset ? "99" : b.time || ""));
   $("timerList").replaceChildren(...list.map((t) => {
@@ -1895,6 +1902,19 @@ function renderTimers() {
   }));
   pickRow($("timerPower"), [["on", "On"], ["off", "Off"]], timerDraft.power, (v) => { timerDraft.power = v; renderTimers(); });
   pickRow($("timerDays"), TIMER_DAYS, timerDraft.days, (v) => { timerDraft.days = v; renderTimers(); });
+  // Which lights: "All lights", or tap any to pick just those (tap again to drop one).
+  const box = $("timerLights");
+  box.replaceChildren(...[["", "All lights"], ...visible().map((l) => [l.id, l.name])].map(([id, label]) => {
+    const on = id ? timerDraft.lights.includes(id) : !timerDraft.lights.length;
+    const b = el("button", "shop-chip" + (on ? " active" : ""), label);
+    b.type = "button";
+    b.setAttribute("aria-pressed", String(on));
+    b.onclick = () => {
+      timerDraft.lights = !id ? [] : on ? timerDraft.lights.filter((x) => x !== id) : [...timerDraft.lights, id];
+      renderTimers();
+    };
+    return b;
+  }));
   $("lightsTimers").textContent = list.length ? `⏰ Timers (${list.length})` : "⏰ Timers";
 }
 $("lightsTimers").onclick = () => { renderTimers(); $("timerError").hidden = true; $("timerDialog").showModal(); };
@@ -1906,7 +1926,10 @@ $("timerForm").onsubmit = (e) => {
   const problem = !sunset && !time ? "Pick a time." : sunset && !weatherPlace ? "Set the weather place on Home first, so it knows when sunset is." : null;
   $("timerError").textContent = problem || ""; $("timerError").hidden = !problem;
   if (problem || !listRef) return;
-  save(() => fsApi.setDoc(listRef, { lightTimers: { [newId()]: { power: timerDraft.power, time: sunset ? "" : time, sunset, days: timerDraft.days } } }, { merge: true }));
+  const picked = timerDraft.lights.filter((id) => lights.some((l) => l.id === id));
+  const names = picked.map((id) => lights.find((l) => l.id === id).name);
+  save(() => fsApi.setDoc(listRef, { lightTimers: { [newId()]: { power: timerDraft.power, time: sunset ? "" : time, sunset, days: timerDraft.days, lights: picked, names } } }, { merge: true }));
+  timerDraft.lights = [];
 };
 // Checked every 10 seconds (from tick). Fires within 5 minutes of the time, once a day per device.
 function runTimers() {
@@ -1925,7 +1948,7 @@ function runTimers() {
     if (diff < 0 || diff >= 5) continue;
     ran[id] = today;
     storageSet("timersRan", JSON.stringify(ran));
-    change(visible().filter((l) => l.online !== false), { power: t.power === "on" ? "on" : "off" });
+    change(timerLights(t).filter((l) => l.online !== false), { power: t.power === "on" ? "on" : "off" });
   }
 }
 
@@ -1937,6 +1960,6 @@ setInterval(tick, 10000);
 connectFirebase();
 startLights();
 </script>
-<script type="module" src="../update.js?v=28"></script>
+<script type="module" src="../update.js?v=29"></script>
 </body>
 </html>
